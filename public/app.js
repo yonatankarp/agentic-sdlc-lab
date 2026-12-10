@@ -4,7 +4,7 @@
 const COLUMNS = [
   ["Queued", ["queued"]],
   ["Running", ["running"]],
-  ["Needs you", ["needs_input"]],
+  ["Needs you", ["needs_input", "plan_review"]],
   ["Done", ["done"]],
   ["Stopped", ["failed", "interrupted", "cancelled"]],
 ];
@@ -36,6 +36,7 @@ async function api(method, url, body) {
 
 const report = (err) => alert(err.message);
 const money = (n) => `$${(n || 0).toFixed(2)}`;
+const needsYou = (t) => t.status === "needs_input" || t.status === "plan_review";
 
 // ---- board ----
 
@@ -50,7 +51,7 @@ function renderBoard() {
         "div",
         { className: `card${t.id === selectedId ? " selected" : ""}`, tabIndex: 0, role: "button" },
         el("div", { className: "title" }, t.title),
-        el("div", { className: `sub${t.status === "needs_input" ? " needs" : ""}` }, `${t.model} · ${t.status} · ${money(t.costUsd)}`),
+        el("div", { className: `sub${needsYou(t) ? " needs" : ""}` }, `${t.model} · ${t.phase} · ${t.status} · ${money(t.costUsd)}`),
       );
       card.onclick = () => select(t.id);
       card.onkeydown = (e) => e.key === "Enter" && select(t.id);
@@ -86,7 +87,7 @@ function renderHead() {
   const t = tickets.get(selectedId);
   if (!t) return;
   $("d-title").textContent = t.title;
-  $("d-sub").textContent = `${t.status} · ${t.model} · ${t.branch} · ${money(t.costUsd)}`;
+  $("d-sub").textContent = `${t.phase} · ${t.status} · ${t.model} · ${t.branch} · ${money(t.costUsd)}`;
   $("d-cancel").hidden = FINISHED.includes(t.status);
   const finished = FINISHED.includes(t.status);
   for (const c of $("followup").elements) c.disabled = !finished;
@@ -95,7 +96,9 @@ function renderHead() {
 function renderItems() {
   const box = $("items");
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-  box.replaceChildren(...items.map(renderItem));
+  // The plan card repeats the agent's last message, so that message is not shown twice.
+  const shown = items.filter((it, i) => !(it.kind === "assistant" && items[i + 1]?.kind === "plan" && items[i + 1].text === it.text));
+  box.replaceChildren(...shown.map(renderItem));
   if (live) box.append(el("div", { className: `item ${live.kind} live` }, live.text));
   if (nearBottom) box.scrollTop = box.scrollHeight;
 }
@@ -105,8 +108,24 @@ function renderItem(it) {
     return el("div", { className: "item tool" }, it.text, el("details", {}, el("summary", {}, "input"), el("pre", {}, JSON.stringify(it.meta.input, null, 2))));
   }
   if (it.kind === "request") return renderRequest(it);
+  if (it.kind === "plan") return renderPlan(it);
   const suffix = it.kind === "result" || it.kind === "error" ? `\n\n${money(it.meta.costUsd)} · ${it.meta.turns ?? "?"} turns` : "";
   return el("div", { className: `item ${it.kind}` }, it.text + suffix);
+}
+
+function renderPlan(it) {
+  const { state, feedback } = it.meta;
+  const box = el("div", { className: "item plan" }, el("strong", {}, "Plan"), ` (${state.replace("_", " ")})\n\n`, it.text);
+  if (feedback) box.append(`\n\nReviewer: ${feedback}`);
+  if (state !== "pending" || tickets.get(it.ticketId)?.status !== "plan_review") return box;
+  const note = el("textarea", { placeholder: "Feedback (required to request changes, optional note when approving)", ariaLabel: "Plan feedback" });
+  const approve = el("button", { className: "primary", type: "button" }, "Approve and build");
+  const revise = el("button", { type: "button" }, "Request changes");
+  const send = (approve) => api("POST", `/api/tickets/${it.ticketId}/plan`, { approve, feedback: note.value }).catch(report);
+  approve.onclick = () => send(true);
+  revise.onclick = () => send(false);
+  box.append(note, el("div", { className: "actions" }, approve, revise));
+  return box;
 }
 
 function renderRequest(it) {
@@ -173,7 +192,10 @@ function connect() {
     const t = JSON.parse(e.data);
     tickets.set(t.id, t);
     renderBoard();
-    if (t.id === selectedId) renderHead();
+    if (t.id === selectedId) {
+      renderHead();
+      renderItems();
+    }
   });
   es.addEventListener("item", (e) => {
     const it = JSON.parse(e.data);

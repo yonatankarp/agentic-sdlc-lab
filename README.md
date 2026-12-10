@@ -9,7 +9,7 @@ Each step is a branch/commit with a write-up in [`docs/steps/`](docs/steps/) exp
 | Step | Pipeline stage | Concept | Status |
 |---|---|---|---|
 | [01](docs/steps/01-foundation.md) | Implement | One agent runs safely: worktree isolation, permission gate, streaming, persistence, crash recovery | ✅ |
-| 02 | Plan | Agent drafts a plan, a human approves it before any code runs | |
+| [02](docs/steps/02-plan-gate.md) | Plan | Agent drafts a plan read-only, a human approves it before any code is written | ✅ |
 | 03 | Verify | Tests/lint run automatically; the agent iterates until green (bounded) | |
 | 04 | Review | A separate reviewer agent with fresh context; findings go back to Implement | |
 | 05 | Ship | Diff view, PR via `gh`, worktree cleanup; agents in CI | |
@@ -31,7 +31,7 @@ TARGET_REPO=/path/to/some/git/repo npm start
 | `TARGET_REPO` | (required) | Git repo the agents work on. Each ticket gets its own branch and worktree; the repo's checkout is never touched. |
 | `DATA_DIR` | `~/.agentic-sdlc-lab` | SQLite database and worktrees |
 | `PORT` | `3457` | Bound to 127.0.0.1 only |
-| `MAX_TURNS` | `30` | Per run |
+| `MAX_TURNS` | `30` | Per run (planning, each revision and the build are separate runs) |
 | `MAX_BUDGET_USD` | `1` | Per run; the SDK stops the agent past this |
 
 ```bash
@@ -43,7 +43,8 @@ npm run check  # type-check
 
 ```
 src/server.ts       HTTP API + SSE, wiring
-src/agent.ts        runs a ticket through the SDK, permission requests, message → item mapping
+src/agent.ts        runs a ticket through the SDK, permission requests, plan review, message → item mapping
+src/phases.ts       the process: plan (read-only) → approval → build, tools and prompts per phase
 src/permissions.ts  what runs without asking
 src/store.ts        SQLite (node:sqlite)
 src/worktree.ts     git worktree per ticket

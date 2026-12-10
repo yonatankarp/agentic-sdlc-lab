@@ -4,6 +4,9 @@ import path from "node:path";
 /** The only tools the agent is offered at all (the SDK `tools` option). Anything else does not exist for it. */
 export const TOOLS = ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "AskUserQuestion"];
 
+/** The planning phase can look but not touch: nothing here writes or runs commands. */
+export const PLAN_TOOLS = ["Read", "Glob", "Grep", "AskUserQuestion"];
+
 /** Which input field holds the path for each file tool. */
 const PATH_FIELD: Record<string, string> = {
   Read: "file_path",

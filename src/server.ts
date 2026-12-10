@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createRunner, type Answer } from "./agent.ts";
+import { planPrompt } from "./phases.ts";
 import { isAllowedRequest } from "./guard.ts";
 import { openStore, type Ticket } from "./store.ts";
 import { assertGitRepo, createWorktree } from "./worktree.ts";
@@ -120,10 +121,10 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
     const model = typeof body.model === "string" && MODELS.includes(body.model) ? body.model : "sonnet";
     const id = `t-${Date.now().toString(36)}-${randomUUID().slice(0, 4)}`;
     const { branch, worktree } = createWorktree(repo, worktreeRoot, id);
-    const ticket: Ticket = { id, title, prompt, model, status: "queued", branch, worktree, sessionId: null, costUsd: 0, createdAt: Date.now() };
+    const ticket: Ticket = { id, title, prompt, model, status: "queued", phase: "plan", branch, worktree, sessionId: null, costUsd: 0, createdAt: Date.now() };
     store.createTicket(ticket);
     runner.addItem(id, { kind: "user", text: prompt, meta: {} });
-    runner.enqueue(id, prompt, false);
+    runner.enqueue(id, planPrompt(prompt), false);
     return send(res, 201, store.getTicket(id));
   }
   if (req.method === "POST" && (match = m(/^\/api\/tickets\/([\w-]+)\/messages$/))) {
@@ -132,6 +133,14 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
     const prompt = text((await readJson(req)).prompt, "prompt", 20_000);
     runner.addItem(ticket.id, { kind: "user", text: prompt, meta: {} });
     runner.enqueue(ticket.id, prompt, true);
+    return send(res, 202, { ok: true });
+  }
+  if (req.method === "POST" && (match = m(/^\/api\/tickets\/([\w-]+)\/plan$/))) {
+    const ticket = ticketOr404(match[1]);
+    const body = await readJson(req);
+    const approve = body.approve === true;
+    const feedback = text(body.feedback, "feedback", 20_000, !approve); // sending a plan back needs a reason
+    if (!runner.reviewPlan(ticket.id, approve, feedback)) throw new HttpError(409, "The ticket has no plan waiting for review");
     return send(res, 202, { ok: true });
   }
   if (req.method === "POST" && (match = m(/^\/api\/tickets\/([\w-]+)\/cancel$/))) {
