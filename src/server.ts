@@ -1,0 +1,166 @@
+import http from "node:http";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { query } from "@anthropic-ai/claude-agent-sdk";
+import { createRunner, type Answer } from "./agent.ts";
+import { isAllowedRequest } from "./guard.ts";
+import { openStore, type Ticket } from "./store.ts";
+import { assertGitRepo, createWorktree } from "./worktree.ts";
+
+const PORT = Number(process.env.PORT ?? 3457);
+const MODELS = ["haiku", "sonnet", "opus"];
+const FINISHED = ["done", "failed", "interrupted", "cancelled"];
+
+if (!process.env.TARGET_REPO) {
+  console.error("Set TARGET_REPO to the git repository the agents should work on.");
+  process.exit(1);
+}
+const repo = fs.realpathSync(process.env.TARGET_REPO);
+assertGitRepo(repo);
+const dataDir = process.env.DATA_DIR ?? path.join(os.homedir(), ".agentic-sdlc-lab");
+const worktreeRoot = path.join(dataDir, "worktrees");
+fs.mkdirSync(worktreeRoot, { recursive: true });
+
+const store = openStore(path.join(dataDir, "lab.db"));
+const interrupted = store.markInterrupted();
+const events = new EventEmitter();
+const runner = createRunner({
+  store,
+  events,
+  query,
+  maxTurns: Number(process.env.MAX_TURNS ?? 30),
+  maxBudgetUsd: Number(process.env.MAX_BUDGET_USD ?? 1),
+});
+
+const PUBLIC = path.join(import.meta.dirname, "..", "public");
+const STATIC: Record<string, [file: string, type: string]> = {
+  "/": ["index.html", "text/html; charset=utf-8"],
+  "/app.js": ["app.js", "text/javascript; charset=utf-8"],
+};
+// Defense in depth: even if agent text slipped into the DOM as HTML, inline scripts would not run.
+const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function send(res: http.ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { "Content-Type": "application/json" });
+  res.end(JSON.stringify(body));
+}
+
+async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  let raw = "";
+  for await (const chunk of req) {
+    raw += chunk;
+    if (raw.length > 1_000_000) throw new HttpError(413, "Body too large");
+  }
+  try {
+    const body = JSON.parse(raw || "{}");
+    if (body && typeof body === "object" && !Array.isArray(body)) return body;
+  } catch {}
+  throw new HttpError(400, "Body must be a JSON object");
+}
+
+function text(value: unknown, field: string, max: number, required = true): string {
+  const s = typeof value === "string" ? value.trim() : "";
+  if (required && !s) throw new HttpError(400, `${field} is required`);
+  if (s.length > max) throw new HttpError(400, `${field} is longer than ${max} characters`);
+  return s;
+}
+
+function ticketOr404(id: string): Ticket {
+  const t = store.getTicket(id);
+  if (!t) throw new HttpError(404, "No such ticket");
+  return t;
+}
+
+function streamEvents(req: http.IncomingMessage, res: http.ServerResponse): void {
+  res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
+  const forward = (name: string) => (data: unknown) => res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+  const listeners = { ticket: forward("ticket"), item: forward("item"), delta: forward("delta") };
+  for (const [name, fn] of Object.entries(listeners)) events.on(name, fn);
+  const heartbeat = setInterval(() => res.write(": ping\n\n"), 25_000);
+  req.on("close", () => {
+    clearInterval(heartbeat);
+    for (const [name, fn] of Object.entries(listeners)) events.off(name, fn);
+  });
+}
+
+async function route(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  const url = new URL(req.url ?? "/", "http://localhost");
+  const p = url.pathname;
+  const m = (re: RegExp) => p.match(re);
+  let match: RegExpMatchArray | null;
+
+  if (req.method === "GET" && STATIC[p]) {
+    const [file, type] = STATIC[p];
+    res.writeHead(200, { "Content-Type": type, "Content-Security-Policy": CSP });
+    res.end(fs.readFileSync(path.join(PUBLIC, file)));
+    return;
+  }
+  if (req.method === "GET" && p === "/api/events") return streamEvents(req, res);
+  if (req.method === "GET" && p === "/api/tickets") return send(res, 200, { repo, tickets: store.listTickets() });
+  if (req.method === "GET" && (match = m(/^\/api\/tickets\/([\w-]+)$/))) {
+    const ticket = ticketOr404(match[1]);
+    return send(res, 200, { ticket, items: store.listItems(ticket.id) });
+  }
+
+  if (req.method === "POST" && p === "/api/tickets") {
+    const body = await readJson(req);
+    const prompt = text(body.prompt, "prompt", 20_000);
+    const title = text(body.title, "title", 200, false) || prompt.split("\n")[0].slice(0, 80);
+    const model = typeof body.model === "string" && MODELS.includes(body.model) ? body.model : "sonnet";
+    const id = `t-${Date.now().toString(36)}-${randomUUID().slice(0, 4)}`;
+    const { branch, worktree } = createWorktree(repo, worktreeRoot, id);
+    const ticket: Ticket = { id, title, prompt, model, status: "queued", branch, worktree, sessionId: null, costUsd: 0, createdAt: Date.now() };
+    store.createTicket(ticket);
+    runner.addItem(id, { kind: "user", text: prompt, meta: {} });
+    runner.enqueue(id, prompt, false);
+    return send(res, 201, store.getTicket(id));
+  }
+  if (req.method === "POST" && (match = m(/^\/api\/tickets\/([\w-]+)\/messages$/))) {
+    const ticket = ticketOr404(match[1]);
+    if (!FINISHED.includes(ticket.status)) throw new HttpError(409, "The ticket is still running");
+    const prompt = text((await readJson(req)).prompt, "prompt", 20_000);
+    runner.addItem(ticket.id, { kind: "user", text: prompt, meta: {} });
+    runner.enqueue(ticket.id, prompt, true);
+    return send(res, 202, { ok: true });
+  }
+  if (req.method === "POST" && (match = m(/^\/api\/tickets\/([\w-]+)\/cancel$/))) {
+    ticketOr404(match[1]);
+    return send(res, runner.cancel(match[1]) ? 202 : 409, { ok: true });
+  }
+  if (req.method === "POST" && (match = m(/^\/api\/requests\/([\w-]+)$/))) {
+    const body = await readJson(req);
+    const answers = body.answers && typeof body.answers === "object" ? (body.answers as Record<string, string>) : undefined;
+    const answer: Answer = { allow: body.allow === true, answers, message: text(body.message, "message", 2_000, false) };
+    if (!runner.answer(match[1], answer)) throw new HttpError(404, "No pending request with that id");
+    return send(res, 200, { ok: true });
+  }
+  throw new HttpError(404, "Not found");
+}
+
+const server = http.createServer(async (req, res) => {
+  if (!isAllowedRequest(req.headers, PORT)) return send(res, 403, { error: "Forbidden" });
+  try {
+    await route(req, res);
+  } catch (err) {
+    const status = err instanceof HttpError ? err.status : 500;
+    if (status === 500) console.error(err);
+    if (!res.headersSent) send(res, status, { error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+server.listen(PORT, "127.0.0.1", () => {
+  console.log(`Agentic SDLC lab on http://localhost:${PORT}`);
+  console.log(`Target repo: ${repo}`);
+  console.log(`Data: ${dataDir}${interrupted ? ` (${interrupted} unfinished ticket(s) marked interrupted)` : ""}`);
+});

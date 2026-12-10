@@ -1,0 +1,52 @@
+# Agentic SDLC Lab
+
+A kanban board that runs coding agents (via the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview)) through a software delivery pipeline, built up one step at a time as a learning reference.
+
+Each step is a branch/commit with a write-up in [`docs/steps/`](docs/steps/) explaining what was built, why, and what was deliberately left out.
+
+## Roadmap
+
+| Step | Pipeline stage | Concept | Status |
+|---|---|---|---|
+| [01](docs/steps/01-foundation.md) | Implement | One agent runs safely: worktree isolation, permission gate, streaming, persistence, crash recovery | ✅ |
+| 02 | Plan | Agent drafts a plan, a human approves it before any code runs | |
+| 03 | Verify | Tests/lint run automatically; the agent iterates until green (bounded) | |
+| 04 | Review | A separate reviewer agent with fresh context; findings go back to Implement | |
+| 05 | Ship | Diff view, PR via `gh`, worktree cleanup; agents in CI | |
+| 06 | Observe | Cost/time/retries per ticket, a small eval set to compare models and prompts | |
+| 07 | Context | CLAUDE.md, skills, MCP (tickets from an issue tracker) | |
+
+## Run
+
+Requires Node 24+ and git. The SDK authenticates like Claude Code does: your `claude` login, or `ANTHROPIC_API_KEY`.
+
+```bash
+npm install
+TARGET_REPO=/path/to/some/git/repo npm start
+# open http://localhost:3457
+```
+
+| Env var | Default | Meaning |
+|---|---|---|
+| `TARGET_REPO` | (required) | Git repo the agents work on. Each ticket gets its own branch and worktree; the repo's checkout is never touched. |
+| `DATA_DIR` | `~/.agentic-sdlc-lab` | SQLite database and worktrees |
+| `PORT` | `3457` | Bound to 127.0.0.1 only |
+| `MAX_TURNS` | `30` | Per run |
+| `MAX_BUDGET_USD` | `1` | Per run; the SDK stops the agent past this |
+
+```bash
+npm test       # unit tests (fake agent, no tokens spent)
+npm run check  # type-check
+```
+
+## Layout
+
+```
+src/server.ts       HTTP API + SSE, wiring
+src/agent.ts        runs a ticket through the SDK, permission requests, message → item mapping
+src/permissions.ts  what runs without asking
+src/store.ts        SQLite (node:sqlite)
+src/worktree.ts     git worktree per ticket
+src/guard.ts        localhost-only request check
+public/             board UI (no framework, no build)
+```

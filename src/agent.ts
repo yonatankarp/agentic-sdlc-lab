@@ -1,0 +1,229 @@
+import { randomUUID } from "node:crypto";
+import type { EventEmitter } from "node:events";
+import type { Options, PermissionResult, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { decide, TOOLS } from "./permissions.ts";
+import type { Item, ItemKind, Status, Store } from "./store.ts";
+
+/** Same shape as the SDK's query(), so tests can pass a fake. */
+export type QueryFn = (args: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
+
+/** The human's reply to a pending request: approve/deny a tool, or answer the agent's questions. */
+export interface Answer {
+  allow: boolean;
+  answers?: Record<string, string>;
+  message?: string;
+}
+
+export interface RunnerDeps {
+  store: Store;
+  events: EventEmitter;
+  query: QueryFn;
+  maxTurns: number;
+  maxBudgetUsd: number;
+}
+
+interface Job {
+  ticketId: string;
+  prompt: string;
+  resume: boolean;
+}
+
+interface Pending {
+  ticketId: string;
+  tool: string;
+  input: Record<string, unknown>;
+  settle: (result: PermissionResult, state: string, extra?: Record<string, unknown>) => void;
+}
+
+type NewItem = { kind: ItemKind; text: string; meta: Record<string, unknown> };
+
+export type Runner = ReturnType<typeof createRunner>;
+
+/**
+ * Runs one ticket at a time (shortcut: serial queue, a later step adds a concurrency limit).
+ * Emits "ticket" (Ticket), "item" (Item) and "delta" ({ticketId, kind, text}) on `events`.
+ */
+export function createRunner({ store, events, query, maxTurns, maxBudgetUsd }: RunnerDeps) {
+  const queue: Job[] = [];
+  const pending = new Map<string, Pending>();
+  let active: { ticketId: string; abort: AbortController } | null = null;
+
+  const setStatus = (id: string, status: Status) => events.emit("ticket", store.updateTicket(id, { status }));
+
+  function addItem(ticketId: string, { kind, text, meta }: NewItem, id: string = randomUUID()): Item {
+    const item = { id, ticketId, kind, text, meta, ts: Date.now() };
+    store.saveItem(item);
+    events.emit("item", item);
+    return item;
+  }
+
+  function enqueue(ticketId: string, prompt: string, resume: boolean): void {
+    queue.push({ ticketId, prompt, resume });
+    setStatus(ticketId, "queued");
+    pump();
+  }
+
+  function pump(): void {
+    if (!active && queue.length) void run(queue.shift()!);
+  }
+
+  async function run(job: Job): Promise<void> {
+    const ticket = store.getTicket(job.ticketId)!;
+    const abort = new AbortController();
+    active = { ticketId: ticket.id, abort };
+    setStatus(ticket.id, "running");
+    let sessionId = ticket.sessionId;
+    let gotResult = false;
+    let failure: string | null = null;
+
+    try {
+      const messages = query({
+        prompt: job.prompt,
+        options: {
+          cwd: ticket.worktree,
+          model: ticket.model,
+          resume: job.resume && ticket.sessionId ? ticket.sessionId : undefined,
+          tools: TOOLS,
+          permissionMode: "default",
+          // No user/project settings: their allow-rules would be checked before canUseTool and skip our gate.
+          settingSources: [],
+          canUseTool: (tool, input, { signal }) =>
+            decide(tool, input, ticket.worktree) === "allow"
+              ? Promise.resolve({ behavior: "allow" })
+              : ask(ticket.id, tool, input, signal),
+          includePartialMessages: true,
+          maxTurns,
+          maxBudgetUsd,
+          abortController: abort,
+        },
+      });
+
+      for await (const msg of messages) {
+        if ("session_id" in msg && msg.session_id && msg.session_id !== sessionId) {
+          sessionId = msg.session_id;
+          store.updateTicket(ticket.id, { sessionId });
+        }
+        const delta = toDelta(msg);
+        if (delta) events.emit("delta", { ticketId: ticket.id, ...delta });
+        for (const item of toItems(msg)) addItem(ticket.id, item);
+        if (msg.type === "result") {
+          gotResult = true;
+          // total_cost_usd already includes earlier turns of a resumed session, so assign rather than add.
+          store.updateTicket(ticket.id, { costUsd: msg.total_cost_usd });
+          setStatus(ticket.id, msg.subtype === "success" ? "done" : "failed");
+        }
+      }
+      if (!gotResult) failure = "Agent stopped without a result.";
+    } catch (err) {
+      failure = err instanceof Error ? err.message : String(err);
+    } finally {
+      active = null;
+      for (const p of pending.values()) {
+        if (p.ticketId === ticket.id) p.settle({ behavior: "deny", message: "The run ended." }, "expired");
+      }
+      if (abort.signal.aborted && !gotResult) {
+        setStatus(ticket.id, "cancelled");
+      } else if (failure) {
+        addItem(ticket.id, { kind: "error", text: failure, meta: {} });
+        setStatus(ticket.id, "failed");
+      }
+      pump();
+    }
+  }
+
+  /** Parks the agent until the human answers via answer(); the abort signal (cancel) settles it too. */
+  function ask(ticketId: string, tool: string, input: Record<string, unknown>, signal: AbortSignal): Promise<PermissionResult> {
+    const id = randomUUID();
+    const request = addItem(ticketId, { kind: "request", text: describe(tool, input), meta: { tool, input, state: "pending" } }, id);
+    setStatus(ticketId, "needs_input");
+
+    return new Promise((resolve) => {
+      const onAbort = () => settle({ behavior: "deny", message: "The run was cancelled." }, "expired");
+      function settle(result: PermissionResult, state: string, extra: Record<string, unknown> = {}) {
+        if (!pending.delete(id)) return;
+        signal.removeEventListener("abort", onAbort);
+        addItem(ticketId, { kind: "request", text: request.text, meta: { ...request.meta, ...extra, state } }, id);
+        const stillWaiting = [...pending.values()].some((p) => p.ticketId === ticketId);
+        if (active?.ticketId === ticketId && !signal.aborted && !stillWaiting) setStatus(ticketId, "running");
+        resolve(result);
+      }
+      pending.set(id, { ticketId, tool, input, settle });
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
+  function answer(requestId: string, a: Answer): boolean {
+    const p = pending.get(requestId);
+    if (!p) return false;
+    if (!a.allow) {
+      p.settle({ behavior: "deny", message: a.message || "The user denied this." }, "denied");
+    } else if (p.tool === "AskUserQuestion") {
+      // The tool expects answers keyed by the exact question text.
+      const answers: Record<string, string> = {};
+      const questions = Array.isArray(p.input.questions) ? p.input.questions : [];
+      for (const q of questions) {
+        const key = q?.question;
+        if (typeof key === "string" && typeof a.answers?.[key] === "string") answers[key] = a.answers[key];
+      }
+      p.settle({ behavior: "allow", updatedInput: { ...p.input, answers } }, "answered", { answers });
+    } else {
+      p.settle({ behavior: "allow" }, "approved");
+    }
+    return true;
+  }
+
+  function cancel(ticketId: string): boolean {
+    if (active?.ticketId === ticketId) {
+      active.abort.abort();
+      return true;
+    }
+    const i = queue.findIndex((j) => j.ticketId === ticketId);
+    if (i < 0) return false;
+    queue.splice(i, 1);
+    setStatus(ticketId, "cancelled");
+    return true;
+  }
+
+  return { enqueue, answer, cancel, addItem };
+}
+
+/** Completed content blocks become stored items. Partial deltas are not stored (see toDelta). */
+export function toItems(msg: SDKMessage): NewItem[] {
+  if (msg.type === "assistant") {
+    const out: NewItem[] = [];
+    for (const block of msg.message.content as any[]) {
+      if (block.type === "text" && block.text) out.push({ kind: "assistant", text: block.text, meta: {} });
+      else if (block.type === "thinking" && block.thinking) out.push({ kind: "thinking", text: block.thinking, meta: {} });
+      // AskUserQuestion shows up as a request item instead.
+      else if (block.type === "tool_use" && block.name !== "AskUserQuestion")
+        out.push({ kind: "tool", text: describe(block.name, block.input), meta: { tool: block.name, input: block.input } });
+    }
+    return out;
+  }
+  if (msg.type === "result") {
+    const meta = { costUsd: msg.total_cost_usd, turns: msg.num_turns };
+    return msg.subtype === "success"
+      ? [{ kind: "result", text: "Completed.", meta }] // msg.result repeats the last assistant text, which is already shown
+      : [{ kind: "error", text: `${msg.subtype}: ${msg.errors?.join("; ") || "no details"}`, meta }];
+  }
+  return [];
+}
+
+/** Token-by-token text for the live view. Sent over SSE only, never written to the database. */
+export function toDelta(msg: SDKMessage): { kind: "assistant" | "thinking"; text: string } | null {
+  if (msg.type !== "stream_event") return null;
+  const ev = msg.event as any;
+  if (ev.type !== "content_block_delta") return null;
+  if (ev.delta?.type === "text_delta") return { kind: "assistant", text: ev.delta.text };
+  if (ev.delta?.type === "thinking_delta") return { kind: "thinking", text: ev.delta.thinking };
+  return null;
+}
+
+export function describe(tool: string, input: any): string {
+  if (tool === "AskUserQuestion") {
+    const qs = Array.isArray(input?.questions) ? input.questions : [];
+    return qs.map((q: any) => q?.question).filter(Boolean).join(" / ") || "The agent has a question";
+  }
+  const detail = input?.command ?? input?.file_path ?? input?.pattern ?? input?.path ?? "";
+  return detail ? `${tool}: ${String(detail).slice(0, 200)}` : tool;
+}

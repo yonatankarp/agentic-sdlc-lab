@@ -1,0 +1,130 @@
+import { DatabaseSync } from "node:sqlite";
+
+export type Status = "queued" | "running" | "needs_input" | "done" | "failed" | "interrupted" | "cancelled";
+export type ItemKind = "user" | "assistant" | "thinking" | "tool" | "request" | "result" | "error";
+
+export interface Ticket {
+  id: string;
+  title: string;
+  prompt: string;
+  model: string;
+  status: Status;
+  branch: string;
+  worktree: string;
+  sessionId: string | null;
+  costUsd: number;
+  createdAt: number;
+}
+
+export interface Item {
+  id: string;
+  ticketId: string;
+  kind: ItemKind;
+  text: string;
+  meta: Record<string, unknown>;
+  ts: number;
+}
+
+export type TicketPatch = Partial<Pick<Ticket, "status" | "sessionId" | "costUsd">>;
+export type Store = ReturnType<typeof openStore>;
+
+const PATCH_COLUMNS = { status: "status", sessionId: "session_id", costUsd: "cost_usd" } as const;
+
+export function openStore(file: string) {
+  const db = new DatabaseSync(file);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS tickets (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      prompt TEXT NOT NULL,
+      model TEXT NOT NULL,
+      status TEXT NOT NULL,
+      branch TEXT NOT NULL,
+      worktree TEXT NOT NULL,
+      session_id TEXT,
+      cost_usd REAL NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS items (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      ticket_id TEXT NOT NULL REFERENCES tickets(id),
+      kind TEXT NOT NULL,
+      text TEXT NOT NULL,
+      meta TEXT NOT NULL DEFAULT '{}',
+      ts INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS items_by_ticket ON items(ticket_id, seq);
+  `);
+
+  const toTicket = (r: any): Ticket => ({
+    id: r.id,
+    title: r.title,
+    prompt: r.prompt,
+    model: r.model,
+    status: r.status,
+    branch: r.branch,
+    worktree: r.worktree,
+    sessionId: r.session_id,
+    costUsd: r.cost_usd,
+    createdAt: r.created_at,
+  });
+  const toItem = (r: any): Item => ({
+    id: r.id,
+    ticketId: r.ticket_id,
+    kind: r.kind,
+    text: r.text,
+    meta: JSON.parse(r.meta),
+    ts: r.ts,
+  });
+
+  return {
+    createTicket(t: Ticket): void {
+      db.prepare(
+        `INSERT INTO tickets (id, title, prompt, model, status, branch, worktree, session_id, cost_usd, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(t.id, t.title, t.prompt, t.model, t.status, t.branch, t.worktree, t.sessionId, t.costUsd, t.createdAt);
+    },
+
+    getTicket(id: string): Ticket | undefined {
+      const row = db.prepare(`SELECT * FROM tickets WHERE id = ?`).get(id);
+      return row ? toTicket(row) : undefined;
+    },
+
+    listTickets(): Ticket[] {
+      return db.prepare(`SELECT * FROM tickets ORDER BY created_at DESC`).all().map(toTicket);
+    },
+
+    updateTicket(id: string, patch: TicketPatch): Ticket {
+      const keys = Object.keys(patch) as (keyof TicketPatch)[];
+      if (keys.length) {
+        const set = keys.map((k) => `${PATCH_COLUMNS[k]} = ?`).join(", ");
+        db.prepare(`UPDATE tickets SET ${set} WHERE id = ?`).run(...keys.map((k) => patch[k] ?? null), id);
+      }
+      const t = this.getTicket(id);
+      if (!t) throw new Error(`Unknown ticket ${id}`);
+      return t;
+    },
+
+    /** Insert, or replace text/meta of an existing item with the same id (used when a request gets answered). */
+    saveItem(item: Item): void {
+      db.prepare(
+        `INSERT INTO items (id, ticket_id, kind, text, meta, ts) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET text = excluded.text, meta = excluded.meta`,
+      ).run(item.id, item.ticketId, item.kind, item.text, JSON.stringify(item.meta), item.ts);
+    },
+
+    listItems(ticketId: string): Item[] {
+      return db.prepare(`SELECT * FROM items WHERE ticket_id = ? ORDER BY seq`).all(ticketId).map(toItem);
+    },
+
+    /** After a restart nothing is running any more: mark unfinished tickets and their open requests as stale. */
+    markInterrupted(): number {
+      db.exec(`UPDATE items SET meta = json_set(meta, '$.state', 'expired')
+               WHERE kind = 'request' AND json_extract(meta, '$.state') = 'pending'`);
+      const r = db.prepare(`UPDATE tickets SET status = 'interrupted' WHERE status IN ('queued', 'running', 'needs_input')`).run();
+      return Number(r.changes);
+    },
+  };
+}

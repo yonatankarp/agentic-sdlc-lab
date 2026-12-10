@@ -1,0 +1,230 @@
+// Everything the agent produces is untrusted (it can echo repo files, web pages, prompt injections),
+// and this page can approve shell commands. So agent text is only ever set via textContent, never as HTML.
+
+const COLUMNS = [
+  ["Queued", ["queued"]],
+  ["Running", ["running"]],
+  ["Needs you", ["needs_input"]],
+  ["Done", ["done"]],
+  ["Stopped", ["failed", "interrupted", "cancelled"]],
+];
+const FINISHED = ["done", "failed", "interrupted", "cancelled"];
+
+const tickets = new Map();
+let selectedId = null;
+let items = [];
+let live = null; // { kind, text } streaming text for the selected ticket
+
+const $ = (id) => document.getElementById(id);
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  for (const c of children) if (c != null) node.append(c instanceof Node ? c : String(c));
+  return node;
+}
+
+async function api(method, url, body) {
+  const res = await fetch(url, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+const report = (err) => alert(err.message);
+const money = (n) => `$${(n || 0).toFixed(2)}`;
+
+// ---- board ----
+
+function renderBoard() {
+  const board = $("board");
+  board.replaceChildren();
+  const sorted = [...tickets.values()].sort((a, b) => b.createdAt - a.createdAt);
+  for (const [name, statuses] of COLUMNS) {
+    const col = el("section", { className: "column" }, el("h2", {}, name));
+    for (const t of sorted.filter((t) => statuses.includes(t.status))) {
+      const card = el(
+        "div",
+        { className: `card${t.id === selectedId ? " selected" : ""}`, tabIndex: 0, role: "button" },
+        el("div", { className: "title" }, t.title),
+        el("div", { className: `sub${t.status === "needs_input" ? " needs" : ""}` }, `${t.model} · ${t.status} · ${money(t.costUsd)}`),
+      );
+      card.onclick = () => select(t.id);
+      card.onkeydown = (e) => e.key === "Enter" && select(t.id);
+      col.append(card);
+    }
+    board.append(col);
+  }
+}
+
+async function loadTickets() {
+  const data = await api("GET", "/api/tickets");
+  $("repo").textContent = data.repo;
+  tickets.clear();
+  for (const t of data.tickets) tickets.set(t.id, t);
+  renderBoard();
+}
+
+// ---- drawer ----
+
+async function select(id) {
+  selectedId = id;
+  live = null;
+  const data = await api("GET", `/api/tickets/${id}`);
+  tickets.set(id, data.ticket);
+  items = data.items;
+  $("drawer").hidden = false;
+  renderBoard();
+  renderHead();
+  renderItems();
+}
+
+function renderHead() {
+  const t = tickets.get(selectedId);
+  if (!t) return;
+  $("d-title").textContent = t.title;
+  $("d-sub").textContent = `${t.status} · ${t.model} · ${t.branch} · ${money(t.costUsd)}`;
+  $("d-cancel").hidden = FINISHED.includes(t.status);
+  const finished = FINISHED.includes(t.status);
+  for (const c of $("followup").elements) c.disabled = !finished;
+}
+
+function renderItems() {
+  const box = $("items");
+  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  box.replaceChildren(...items.map(renderItem));
+  if (live) box.append(el("div", { className: `item ${live.kind} live` }, live.text));
+  if (nearBottom) box.scrollTop = box.scrollHeight;
+}
+
+function renderItem(it) {
+  if (it.kind === "tool") {
+    return el("div", { className: "item tool" }, it.text, el("details", {}, el("summary", {}, "input"), el("pre", {}, JSON.stringify(it.meta.input, null, 2))));
+  }
+  if (it.kind === "request") return renderRequest(it);
+  const suffix = it.kind === "result" || it.kind === "error" ? `\n\n${money(it.meta.costUsd)} · ${it.meta.turns ?? "?"} turns` : "";
+  return el("div", { className: `item ${it.kind}` }, it.text + suffix);
+}
+
+function renderRequest(it) {
+  const { tool, input, state } = it.meta;
+  const box = el("div", { className: "item request" });
+  const isQuestion = tool === "AskUserQuestion";
+  box.append(el("strong", {}, isQuestion ? "Question" : `Approve ${tool}?`), ` (${state})\n`);
+
+  if (!isQuestion) {
+    box.append(el("pre", {}, tool === "Bash" ? input.command : JSON.stringify(input, null, 2)));
+    if (state === "pending") {
+      const approve = el("button", { className: "primary", type: "button" }, "Approve");
+      const deny = el("button", { type: "button" }, "Deny");
+      approve.onclick = () => api("POST", `/api/requests/${it.id}`, { allow: true }).catch(report);
+      deny.onclick = () => api("POST", `/api/requests/${it.id}`, { allow: false }).catch(report);
+      box.append(el("div", { className: "actions" }, approve, deny));
+    }
+    return box;
+  }
+
+  const questions = Array.isArray(input.questions) ? input.questions : [];
+  if (state !== "pending") {
+    for (const q of questions) box.append(`${q.question}\n→ ${it.meta.answers?.[q.question] ?? "(no answer)"}\n`);
+    return box;
+  }
+  const form = el("form");
+  questions.forEach((q, i) => {
+    const set = el("fieldset", {}, el("legend", {}, q.question));
+    for (const o of q.options || []) {
+      set.append(el("label", { className: "opt" }, el("input", { type: "radio", name: `q${i}`, value: o.label }), ` ${o.label}`, o.description ? el("span", { className: "muted" }, ` — ${o.description}`) : null));
+    }
+    set.append(el("input", { name: `other${i}`, placeholder: "Other (overrides the choice)", ariaLabel: `Other answer for: ${q.question}` }));
+    form.append(set);
+  });
+  const decline = el("button", { type: "button" }, "Decline");
+  decline.onclick = () => api("POST", `/api/requests/${it.id}`, { allow: false, message: "The user declined to answer." }).catch(report);
+  form.append(el("div", { className: "actions" }, el("button", { className: "primary", type: "submit" }, "Send answers"), decline));
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const answers = {};
+    questions.forEach((q, i) => {
+      const other = form.elements[`other${i}`].value.trim();
+      const picked = form.querySelector(`input[name="q${i}"]:checked`)?.value;
+      if (other || picked) answers[q.question] = other || picked;
+    });
+    api("POST", `/api/requests/${it.id}`, { allow: true, answers }).catch(report);
+  };
+  box.append(form);
+  return box;
+}
+
+// ---- live updates ----
+
+function connect() {
+  const es = new EventSource("/api/events");
+  let reconnecting = false;
+  es.onerror = () => (reconnecting = true);
+  es.onopen = () => {
+    if (!reconnecting) return;
+    reconnecting = false; // events were missed while disconnected: reload everything
+    loadTickets().then(() => selectedId && select(selectedId)).catch(console.error);
+  };
+  es.addEventListener("ticket", (e) => {
+    const t = JSON.parse(e.data);
+    tickets.set(t.id, t);
+    renderBoard();
+    if (t.id === selectedId) renderHead();
+  });
+  es.addEventListener("item", (e) => {
+    const it = JSON.parse(e.data);
+    if (it.ticketId !== selectedId) return;
+    const i = items.findIndex((x) => x.id === it.id);
+    if (i >= 0) items[i] = it;
+    else items.push(it);
+    if (it.kind !== "user" && it.kind !== "request") live = null; // the completed block replaces the streamed text
+    renderItems();
+  });
+  es.addEventListener("delta", (e) => {
+    const d = JSON.parse(e.data);
+    if (d.ticketId !== selectedId) return;
+    if (!live || live.kind !== d.kind) live = { kind: d.kind, text: "" };
+    live.text += d.text;
+    renderItems();
+  });
+}
+
+// ---- forms ----
+
+$("new").onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    const t = await api("POST", "/api/tickets", { title: f.title.value, prompt: f.prompt.value, model: f.model.value });
+    f.reset();
+    tickets.set(t.id, t);
+    await select(t.id);
+  } catch (err) {
+    report(err);
+  }
+};
+
+$("followup").onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    await api("POST", `/api/tickets/${selectedId}/messages`, { prompt: f.prompt.value });
+    f.reset();
+  } catch (err) {
+    report(err);
+  }
+};
+
+$("d-cancel").onclick = () => api("POST", `/api/tickets/${selectedId}/cancel`).catch(report);
+$("d-close").onclick = () => {
+  selectedId = null;
+  $("drawer").hidden = true;
+  renderBoard();
+};
+
+connect();
+loadTickets().catch(report);
