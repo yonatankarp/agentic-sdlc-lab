@@ -134,8 +134,12 @@ test("network: loopback for the check's own processes yes, outside no", sbx, asy
   const out = await run(probe(CONNECT(`80, "1.1.1.1"`)), { timeoutMs: 10_000 });
   assert.equal(out.timedOut, false);
   assert.match(out.output, DENIED, "TCP denied by the sandbox, not a timeout");
-  const udp = await run(probe(`require("dgram").createSocket("udp4").send("x", 53, "1.1.1.1", e => { console.log(e ? e.code : "SENT"); process.exit(0) })`), { timeoutMs: 10_000 });
-  assert.match(udp.output, DENIED, "UDP too (DNS, for instance)");
+  // A real DNS query: macOS and Linux refuse the send; Windows drops it silently, so wait for an answer.
+  const query = `Buffer.concat([Buffer.from("123401000001000000000000", "hex"), Buffer.from("\\x07example\\x03com\\x00\\x00\\x01\\x00\\x01", "latin1")])`;
+  const udp = await run(probe(`const s = require("dgram").createSocket("udp4"); s.on("message", () => { console.log("ANSWERED"); process.exit(0) });
+s.send(${query}, 53, "1.1.1.1", e => { if (e) { console.log(e.code); process.exit(1) } setTimeout(() => { console.log("NO ANSWER"); process.exit(1) }, 3000) })`), { timeoutMs: 10_000 });
+  assert.doesNotMatch(udp.output, /ANSWERED/, "UDP too (DNS, for instance)");
+  if (!win) assert.match(udp.output, DENIED);
   // An allowlist opens those domains through the proxy, not raw IPs around it.
   const allowed = await run(probe(CONNECT(`80, "1.1.1.1"`)), { timeoutMs: 10_000, domains: ["example.com"] });
   assert.equal(allowed.timedOut, false);
