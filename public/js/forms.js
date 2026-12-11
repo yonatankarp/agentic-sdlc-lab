@@ -3,7 +3,7 @@ import { select } from "./drawer.js";
 import { chosenModels } from "./models.js";
 import { state } from "./state.js";
 
-// Intent forms: GitHub's issue-form schema, from the lab or the target repo, and the new-ticket form.
+// The new-ticket dialog: intent forms (GitHub's issue-form schema, from the lab or the target repo) and Create.
 // A form file is repo content, so its text is set as text too. The browser's checks (required) are a
 // convenience: the server checks every answer against the form again.
 
@@ -85,6 +85,15 @@ export async function loadForms() {
   $("form-errors").textContent = errors.length ? `Some intent forms couldn't be read: ${errors.join("; ")}` : "";
 }
 
+// What you typed stays when you close the dialog; a ticket created resets it.
+const dialog = $("new-dialog");
+$("new-open").onclick = () => {
+  dialog.showModal();
+  $("fields").querySelector("input, textarea, select")?.focus(); // the first thing you write, not ✕
+};
+$("new-close").onclick = () => dialog.close();
+dialog.onclick = (e) => e.target === dialog && dialog.close(); // a click on the backdrop (the form fills the dialog)
+
 $("new").onsubmit = async (e) => {
   e.preventDefault();
   const f = e.target;
@@ -96,6 +105,7 @@ $("new").onsubmit = async (e) => {
     f.repo.value = localStorage.getItem("repo") ?? ""; // the next ticket likely goes to the same repo
     renderFields(); // back to the form's own defaults
     state.tickets.set(t.id, t);
+    dialog.close();
     await select(t.id);
   } catch (err) {
     report(err);
