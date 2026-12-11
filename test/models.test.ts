@@ -1,6 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { legacyModels, modelFor, modelSettings, ticketModels } from "../src/models.ts";
+import { legacyChoice, modelSettings as settingsFor, ticketModels } from "../src/core/models.ts";
+
+// The phases and defaults the lab's features bring (gates: spec and plan; the core: build).
+const PHASES = [
+  { name: "spec", model: { tier: "strong", effort: "high" } },
+  { name: "plan", model: { tier: "strong", effort: "high" } },
+  { name: "build", model: { tier: "balanced", effort: "medium" } },
+];
+const modelSettings = (env: Record<string, string>) => settingsFor(env, PHASES);
 
 test("settings: built-in defaults, TIER_<PHASE>=tier[:effort], MODEL_<TIER>=any model name; a typo is an error", () => {
   const s = modelSettings({});
@@ -27,15 +35,6 @@ test("a ticket names tiers; the model each stands for is fixed when the ticket i
 });
 
 test("older tickets: their one model everywhere, tier guessed from its name", () => {
-  assert.deepEqual(legacyModels("haiku").plan, { tier: "fast", effort: "high", model: "haiku" });
-  assert.equal(legacyModels("some-other-model").build.tier, "balanced");
-});
-
-test("the last fix round of a build runs on the plan's model; nothing else escalates", () => {
-  const m = ticketModels(undefined, modelSettings({}));
-  assert.equal(modelFor(m, "build", 0, 3).model, "sonnet");
-  assert.equal(modelFor(m, "build", 2, 3).model, "sonnet");
-  assert.equal(modelFor(m, "build", 3, 3).tier, "strong");
-  assert.equal(modelFor(m, "build", 0, 0).tier, "balanced", "no fix rounds: the build itself never escalates");
-  assert.equal(modelFor(m, "spec", 0, 3).tier, "strong");
+  assert.deepEqual(legacyChoice("haiku"), { tier: "fast", effort: "high", model: "haiku" });
+  assert.equal(legacyChoice("some-other-model").tier, "balanced");
 });

@@ -16,8 +16,8 @@ const { columns, statuses } = await api("GET", "/api/statuses").catch((err) => (
 Object.assign(state, { columns, statuses });
 
 connect();
+await loadModels(); // the phases, before the cards draw their steps
 loadTickets().catch(report);
-loadModels();
 renderPicker();
 renderFields();
 loadRepos().catch(report);

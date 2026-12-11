@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
-import { checkPolicy, createCheckRunner, ENV_KEEP, parentFolders, runInSandbox, sandboxPolicy, startSandbox, toolchainDirs, type SandboxPaths } from "../src/checks.ts";
+import { checkPolicy, createCheckRunner, ENV_KEEP, parentFolders, runInSandbox, sandboxPolicy, startSandbox, toolchainDirs, type SandboxPaths } from "../src/features/checks/sandbox.ts";
 
 // The real sandbox, on whatever OS this runs. Skipped (and said so) where it can't start, e.g. Windows
 // before its one-time install: the server refuses to start there too.
@@ -221,7 +221,7 @@ test("toolchainDirs: the top folder in home of each PATH entry, never home itsel
 
 test("Ctrl+C and kill still stop a process that started the sandbox", { skip: sbx.skip || (process.platform === "win32" && "no POSIX signals on Windows") }, async () => {
   // The runtime's own signal handler cleans up but doesn't exit; the server would keep running.
-  const checks = pathToFileURL(path.resolve(import.meta.dirname, "../src/checks.ts")).href;
+  const checks = pathToFileURL(path.resolve(import.meta.dirname, "../src/features/checks/sandbox.ts")).href;
   const child = spawn(process.execPath, ["--input-type=module", "-e", `import { startSandbox } from ${JSON.stringify(checks)};
 await startSandbox([]); console.log("ready"); setInterval(() => {}, 1000);`], { stdio: ["ignore", "pipe", "inherit"] });
   try {

@@ -1,9 +1,12 @@
 import { $, api, el, report } from "./dom.js";
+import { state } from "./state.js";
 
-// A tier and effort per phase, preset to the server's defaults (reset goes back to them).
-const PHASES = ["spec", "plan", "build", "review"];
+// A tier and effort per phase, preset to the server's defaults (reset goes back to them). The phases are the
+// server's (the core's build and the features'), in their order.
+let PHASES = [];
 
 function renderModels({ tiers, efforts, defaults }) {
+  PHASES = state.phases = Object.keys(defaults);
   const pick = (name, label, values, current) =>
     el("select", { name, ariaLabel: label }, ...values.map((v) => el("option", { value: v, defaultSelected: v === current, selected: v === current }, v)));
   $("model-rows").replaceChildren(...PHASES.flatMap((p) => [
@@ -18,4 +21,4 @@ function renderModels({ tiers, efforts, defaults }) {
 export const chosenModels = (f) =>
   f.elements["tier-build"] && Object.fromEntries(PHASES.map((p) => [p, { tier: f.elements[`tier-${p}`].value, effort: f.elements[`effort-${p}`].value }]));
 
-export const loadModels = () => api("GET", "/api/models").then(renderModels).catch(report);
+export const loadModels = () => api("GET", "/api/models").then(renderModels, report);

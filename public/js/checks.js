@@ -1,8 +1,9 @@
-import { el, money } from "./dom.js";
+import { el, money, stylesheet } from "./dom.js";
 import { registerItem } from "./drawer.js";
 import { md } from "./markdown.js";
 
 // What the checks and the reviewer said about the change.
+stylesheet("/css/checks.css");
 
 registerItem("check", (it) => {
   const { command, passed, exitCode, timedOut, durationMs, fixRound } = it.meta;

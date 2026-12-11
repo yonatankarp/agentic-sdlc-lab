@@ -4,6 +4,9 @@
 
 export const $ = (id) => document.getElementById(id);
 
+/** A feature's own stylesheet: it brings it, the page doesn't list it. */
+export const stylesheet = (href) => document.head.append(el("link", { rel: "stylesheet", href }));
+
 export function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
   for (const c of children) if (c != null) node.append(c instanceof Node ? c : String(c));

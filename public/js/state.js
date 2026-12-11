@@ -5,6 +5,8 @@ export const state = {
   /** From GET /api/statuses: the board's columns, and what each status allows (statuses.ts on the server). */
   columns: [],
   statuses: {},
+  /** The phases, in order (from GET /api/models): the model pickers and the steps on a card. */
+  phases: [],
   selectedId: null,
   /** The selected ticket's GET /api/tickets/:id answer: ticket, items, and what features add (github, timeline…). */
   detail: null,

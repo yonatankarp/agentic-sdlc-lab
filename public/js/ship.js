@@ -1,9 +1,11 @@
-import { $, api, el, report } from "./dom.js";
+import { $, api, el, report, stylesheet } from "./dom.js";
 import { registerHead, registerItem, renderHead } from "./drawer.js";
 import { state, status } from "./state.js";
 
 // Ship: a PR when the repo's origin is on GitHub (the detail's `github`), otherwise a merge into its branch.
 // And the change itself, loaded when opened (a diff can be large), coloured by line.
+stylesheet("/css/ship.css");
+$("chat").prepend(el("details", { id: "d-diff" }, el("summary", {}, "Changes"), el("pre")));
 
 const prLink = (url, text = url) => (/^https:\/\/github\.com\//.test(url ?? "") ? el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, text) : null);
 

@@ -42,6 +42,8 @@ Small events cover what isn't worth a registry: the drawer fires `select` (ship 
 
 ## What a new feature still touches
 
+(Step 06f shrinks this list: see [06f](06f-features.md).)
+
 Not zero. These lines are the wiring, and they change on purpose:
 
 - `src/server.ts`: one line in `features` (and wiring, if the feature needs new parts);

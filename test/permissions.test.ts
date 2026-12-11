@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { changesTest, decide, isInside, TEST_PATTERNS } from "../src/permissions.ts";
+import { decide, decide as core, isInside } from "../src/core/permissions.ts";
+import { writesAudit } from "../src/features/artifacts/index.ts";
+import { changesTest, TEST_PATTERNS } from "../src/features/checks/tests.ts";
 
 const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "lab-perm-")));
 const wt = path.join(root, "wt");
@@ -57,7 +59,8 @@ test("decide: anything under .git asks, because it controls what git runs", () =
   assert.equal(decide("Write", { file_path: "src/.gitignore" }, wt), "allow");
 });
 
-test("decide: the agent can read the audit artifacts but writing them asks", () => {
+test("the agent can read the audit artifacts but writing them asks (the artifacts feature's rule, then the core's)", () => {
+  const decide = (tool: string, input: Record<string, unknown>, wt: string) => (writesAudit(tool, input, wt) ? "ask" : core(tool, input, wt));
   assert.equal(decide("Read", { file_path: "docs/agentic/2026-12-11-t-1/plan.md" }, wt), "allow");
   assert.equal(decide("Write", { file_path: "docs/agentic/2026-12-11-t-1/plan.md" }, wt), "ask");
   assert.equal(decide("Edit", { file_path: path.join(wt, "docs/agentic/x.md") }, wt), "ask");

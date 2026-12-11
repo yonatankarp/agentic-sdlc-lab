@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { FORMS_DIR, loadForms, parseForm, renderAnswers } from "../src/intent.ts";
+import { FORMS_DIR, loadForms, parseForm, renderAnswers } from "../src/features/tickets/intent.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 const commit = (repo: string, msg: string) => {

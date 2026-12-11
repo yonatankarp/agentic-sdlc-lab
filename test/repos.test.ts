@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { baseRef, cloneGitHub, fetchClone, findRepos, listRepos, parseGitHub, repoRoots, resolveRepo, type RepoSettings } from "../src/repos.ts";
+import { baseRef, cloneGitHub, fetchClone, findRepos, listRepos, parseGitHub, repoRoots, resolveRepo, type RepoSettings } from "../src/features/tickets/repos.ts";
 import { createWorktree, reviewDiff } from "../src/worktree.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" }).trim();

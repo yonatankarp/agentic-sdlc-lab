@@ -6,13 +6,15 @@ import { state, status } from "./state.js";
 /** The status table's label, in its colour. */
 export const pill = (t) => el("span", { className: `pill tone-${status(t).tone ?? "neutral"}` }, status(t).label ?? t.status);
 
-// spec → plan → build → review → ship: done, current, still to come.
-const STEPS = ["spec", "plan", "build", "review", "ship"];
-const stepOf = (t) => (status(t).step === "finished" ? STEPS.length : STEPS.indexOf(status(t).step ?? t.phase));
+// spec → plan → build → review → ship: done, current, still to come. The phases, then the steps statuses add
+// after them (ship), as the server lists them.
+const allSteps = () => [...new Set([...state.phases, ...Object.values(state.statuses).map((s) => s.step).filter((s) => s && s !== "finished")])];
+const stepOf = (t, all) => (status(t).step === "finished" ? all.length : all.indexOf(status(t).step ?? t.phase));
 export function steps(t) {
-  const now = stepOf(t);
-  return el("span", { className: `steps tone-${status(t).tone}`, title: `Step: ${STEPS[now] ?? "finished"}`, ariaHidden: "true" },
-    ...STEPS.map((_, i) => el("i", { className: i < now ? "done" : i === now ? "now" : "" })));
+  const all = allSteps();
+  const now = stepOf(t, all);
+  return el("span", { className: `steps tone-${status(t).tone}`, title: `Step: ${all[now] ?? "finished"}`, ariaHidden: "true" },
+    ...all.map((_, i) => el("i", { className: i < now ? "done" : i === now ? "now" : "" })));
 }
 
 export const ago = (ts) => {

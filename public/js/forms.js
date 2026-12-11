@@ -78,6 +78,9 @@ function answers(f, form) {
 }
 
 // A repo can bring its own intent forms (docs/agentic/templates), so they follow the chosen repo.
+/** The options features put in the dialog's footer (gates: Spec first), sent by name. */
+const options = (f) => Object.fromEntries([...f.querySelectorAll(".dialog-foot input[type=checkbox]")].map((i) => [i.name, i.checked]));
+
 export async function loadForms() {
   const repo = $("new").repo.value;
   if (!repo) return;
@@ -104,7 +107,7 @@ $("new").onsubmit = async (e) => {
   const form = forms.find((x) => x.id === formId);
   const intent = form ? { form: form.id, answers: answers(f, form) } : { prompt: f.prompt.value };
   try {
-    const t = await api("POST", "/api/tickets", { repo: f.repo.value, title: f.title.value, models: chosenModels(f), specFirst: f.specFirst.checked, ...intent });
+    const t = await api("POST", "/api/tickets", { repo: f.repo.value, title: f.title.value, models: chosenModels(f), ...options(f), ...intent });
     f.reset();
     f.repo.value = localStorage.getItem("repo") ?? ""; // the next ticket likely goes to the same repo
     renderFields(); // back to the form's own defaults

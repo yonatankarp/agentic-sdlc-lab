@@ -5,10 +5,11 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { modelSettings, ticketModels } from "../src/models.ts";
-import { branchOf } from "../src/repos.ts";
-import { createShipper, githubOrigin, type Gh } from "../src/ship.ts";
-import { openStore, type Item, type Ticket } from "../src/store.ts";
+import { openStore, type Item } from "../src/core/store.ts";
+import { shipping } from "../src/features/ship/index.ts";
+import { githubOrigin, type Gh } from "../src/features/ship/ship.ts";
+import { branchOf } from "../src/features/tickets/repos.ts";
+import { createTicket, makeLab, MODELS, type TestTicket } from "./lab.ts";
 import { createWorktree, reviewDiff } from "../src/worktree.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd, encoding: "utf8", stdio: "pipe" }).trim();
@@ -45,11 +46,11 @@ function setup(opts: { github?: boolean } = {}) {
     fs.chmodSync(path.join(worktree, ".githooks", hook), 0o755);
   }
   const store = openStore(":memory:");
-  const ticket: Ticket = {
-    id: "t-1", repo, baseBranch: branchOf(repo, "HEAD"), prUrl: null, title: "Fix add", prompt: "add() subtracts.", models: ticketModels(undefined, modelSettings({})),
+  const ticket: TestTicket = {
+    id: "t-1", repo, baseBranch: branchOf(repo, "HEAD"), prUrl: null, title: "Fix add", prompt: "add() subtracts.", models: MODELS,
     status: "done", phase: "build", branch, worktree, sessionId: "s", checkCommand: "", costUsd: 0, priorCostUsd: 0, createdAt: 0,
   };
-  store.createTicket(ticket);
+  createTicket(store, ticket);
   const items: Pick<Item, "kind" | "text" | "meta">[] = [];
   const calls: string[][] = [];
   let prState = "OPEN";
@@ -59,11 +60,15 @@ function setup(opts: { github?: boolean } = {}) {
     if (args[1] === "view") return `${prState}\n`;
     throw new Error(`unexpected gh ${args.join(" ")}`);
   };
-  const shipper = createShipper({ store, events: new EventEmitter(), addItem: (_id, it) => items.push(it), gh, diff: (t) => reviewDiff(t.repo, t.worktree) });
+  const events = new EventEmitter();
+  events.on("item", (it: Item) => items.push(it));
+  const lab = makeLab({ store, events, more: [shipping({ gh, diff: (t) => reviewDiff(t.repo, t.worktree), pollMin: 0 })] });
+  type Shipper = { afterDone: (id: string) => void; ship: (id: string) => Promise<void>; poll: () => Promise<void> };
+  const shipper = lab.feature<Shipper>("ship")!;
   const settled = async () => {
     for (let i = 0; i < 100 && store.getTicket("t-1")!.status === "shipping"; i++) await new Promise((r) => setTimeout(r, 20));
   };
-  return { root, bare, repo, worktree, branch, marker, store, items, calls, shipper, settled, setPrState: (s: string) => (prState = s) };
+  return { root, bare, repo, worktree, branch, marker, store, lab, items, calls, shipper, settled, setPrState: (s: string) => (prState = s) };
 }
 
 test("a done GitHub ticket ships on its own: commit, push (hooks off), PR against the branch it started from", async () => {
@@ -73,7 +78,7 @@ test("a done GitHub ticket ships on its own: commit, push (hooks off), PR agains
   s.shipper.afterDone("t-1");
   assert.equal(s.store.getTicket("t-1")!.status, "shipping", "set before afterDone returns: nothing else starts in between");
   await s.settled();
-  const t = s.store.getTicket("t-1")!;
+  const t = s.lab.view(s.store.getTicket("t-1")!);
   assert.equal(t.status, "pr_open", JSON.stringify(s.items));
   assert.equal(t.prUrl, "https://github.com/octo/repo/pull/7");
   assert.match(git(s.bare, "show", `${s.branch}:math.js`), /a \+ b/, "the work reached 'GitHub'");
@@ -189,6 +194,6 @@ test("a restart cuts a push off: the ticket can ship again without a new agent r
   const store = openStore(":memory:");
   const s = setup();
   store.createTicket({ ...s.store.getTicket("t-1")!, status: "shipping" });
-  store.markInterrupted();
+  store.markInterrupted(s.lab.statuses);
   assert.equal(store.getTicket("t-1")!.status, "ship_failed");
 });

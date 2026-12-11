@@ -1,8 +1,9 @@
-import { $, el, money } from "./dom.js";
+import { $, el, money, stylesheet } from "./dom.js";
 import { registerItem, registerTab } from "./drawer.js";
 import { state } from "./state.js";
 
 // The Debug tab: runs, timeline, tool calls, commands and skills, from items the runner recorded.
+stylesheet("/css/debug.css");
 
 // Recorded for this tab only, not shown in the conversation.
 registerItem("tool_result", null);

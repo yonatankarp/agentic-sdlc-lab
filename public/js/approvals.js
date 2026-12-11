@@ -1,9 +1,14 @@
-import { api, el, report } from "./dom.js";
+import { $, api, el, report, stylesheet } from "./dom.js";
 import { registerItem } from "./drawer.js";
 import { md } from "./markdown.js";
 import { state } from "./state.js";
 
 // Your answers: the spec and the plan (approve or send back), the agent's tool requests and questions.
+stylesheet("/css/approvals.css");
+
+// A new ticket starts with the spec unless you untick it (the server's gates feature reads specFirst).
+$("new").querySelector(".dialog-foot").prepend(el("label", { title: "Agree on the requirements (what and why) before the implementation plan (how). Untick for small fixes." },
+  el("input", { type: "checkbox", name: "specFirst", checked: true, defaultChecked: true }), " Spec first"));
 
 // The spec (what and why) and the plan (how) get the same review card; only the plan carries the checks.
 function renderDoc(it) {

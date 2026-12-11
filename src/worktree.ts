@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { ARTIFACTS_ROOT } from "./artifacts.ts";
+import { ARTIFACTS_ROOT } from "./features/artifacts/artifacts.ts";
 
 /** Agents only ever run in a worktree, so the target must be a git repo with a commit to branch from. */
 export function assertGitRepo(repo: string): void {
