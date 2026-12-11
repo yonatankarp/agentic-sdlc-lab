@@ -135,7 +135,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
     const title = text(body.title, "title", 200, false) || prompt.split("\n")[0].slice(0, 80);
     const model = typeof body.model === "string" && MODELS.includes(body.model) ? body.model : "sonnet";
     const id = `t-${Date.now().toString(36)}-${randomUUID().slice(0, 4)}`;
-    const { branch, worktree } = createWorktree(repo, worktreeRoot, id);
+    const { branch, worktree } = createWorktree(repo, worktreeRoot, id, title);
     const ticket: Ticket = { id, title, prompt, model, status: "queued", phase: "plan", branch, worktree, sessionId: null, checkCommand: null, costUsd: 0, createdAt: Date.now() };
     store.createTicket(ticket);
     runner.addItem(id, { kind: "user", text: prompt, meta: {} });

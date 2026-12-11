@@ -3,7 +3,7 @@
 Every ticket now leaves a record in the target repo, on its own branch, next to the code:
 
 ```
-docs/agentic/2026-12-11-t-mxir07j1-650a/
+docs/agentic/2026-12-11-add-sub-function-650a/   on branch agent/add-sub-function-650a
   intent.md        what you asked for, in your words
   plan.md          the approved plan, the agreed checks, your note, every earlier version and its feedback
   verification.md  every check run: time, round, result, exit code, end of the output
@@ -31,7 +31,9 @@ It follows Anthropic's [AI-native SDLC playbook](https://claude.com/resources/ar
 
 ## Decisions
 
-You chose: in the target repo on the ticket branch, in `docs/agentic/<date>-<ticket>/`, committed at milestones, artifacts only.
+You chose: in the target repo on the ticket branch, in `docs/agentic/<date>-<ticket name>/`, committed at milestones, artifacts only.
+
+**Names people can read.** The first version named the folder and the branch after the ticket id, `t-mxir07j1-650a`, which tells a person nothing. You chose the title as a slug plus the end of the id, for both: `add-sub-function-650a` (`ticketName` in `src/worktree.ts`). The slug is lowercase ASCII letters, digits and dashes, cut at a word after 50 characters, so it's a valid branch and folder name on every OS. The 4-character tail keeps two tickets with the same title apart and finds the ticket on the board; a title with no Latin letters becomes `ticket-650a`. The title never changes after creation, so the name is computed when needed, not stored. Tickets made before this keep their `agent/t-…` branch, and their next record starts a folder under the new name.
 
 **The database is the source of truth; the files are a rendering.** The agent can edit any file in its worktree, so an audit record it writes, or could rewrite, proves little. So:
 

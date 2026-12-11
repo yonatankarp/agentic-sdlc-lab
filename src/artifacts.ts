@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { Item, Store, Ticket } from "./store.ts";
+import { ticketName } from "./worktree.ts";
 
 /**
  * Each ticket's audit trail, committed to its branch next to the code (the SDLC playbook's artifacts):
@@ -15,7 +16,7 @@ import type { Item, Store, Ticket } from "./store.ts";
 export const ARTIFACTS_ROOT = path.join("docs", "agentic");
 
 export function artifactDir(ticket: Ticket): string {
-  return path.join(ARTIFACTS_ROOT, `${new Date(ticket.createdAt).toISOString().slice(0, 10)}-${ticket.id}`);
+  return path.join(ARTIFACTS_ROOT, `${new Date(ticket.createdAt).toISOString().slice(0, 10)}-${ticketName(ticket.title, ticket.id)}`);
 }
 
 const when = (ms: number) => new Date(ms).toISOString().replace("T", " ").slice(0, 19) + " UTC";

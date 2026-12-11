@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { artifactDir, recordArtifacts } from "../src/artifacts.ts";
 import { openStore, type Item, type Ticket } from "../src/store.ts";
-import { createWorktree } from "../src/worktree.ts";
+import { createWorktree, slugify, ticketName } from "../src/worktree.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -18,16 +18,16 @@ function fixture() {
   fs.writeFileSync(path.join(repo, "math.js"), "export const add = (a, b) => a - b;\n");
   git(repo, "add", "-A");
   git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "init");
-  const { branch, worktree } = createWorktree(repo, path.join(root, "wts"), "t-1");
+  const { branch, worktree } = createWorktree(repo, path.join(root, "wts"), "t-mxir07j1-650a", "Fix add");
   const store = openStore(":memory:");
   const ticket: Ticket = {
-    id: "t-1", title: "Fix add", prompt: "add() is wrong.\nFix it, keep it small.", model: "haiku", status: "done", phase: "build",
+    id: "t-mxir07j1-650a", title: "Fix add", prompt: "add() is wrong.\nFix it, keep it small.", model: "haiku", status: "done", phase: "build",
     branch, worktree, sessionId: "s", checkCommand: "node --test", costUsd: 0, createdAt: Date.UTC(2026, 11, 11, 9, 30),
   };
   store.createTicket(ticket);
   let n = 0;
   const add = (kind: Item["kind"], text: string, meta: Record<string, unknown>) =>
-    store.saveItem({ id: `i${++n}`, ticketId: "t-1", kind, text, meta, ts: ticket.createdAt + n * 1000 });
+    store.saveItem({ id: `i${++n}`, ticketId: "t-mxir07j1-650a", kind, text, meta, ts: ticket.createdAt + n * 1000 });
   return { root, repo, worktree, store, ticket, add, dir: path.join(worktree, artifactDir(ticket)) };
 }
 
@@ -42,8 +42,8 @@ test("intent, plan, verification and approvals are rendered from the database an
   add("check", "not ok 1 - add\n```\nweird output with a fence\n```", { command: "node --test", passed: false, exitCode: 1, timedOut: false, durationMs: 1500, fixRound: 0 });
   add("check", "ok 1 - add", { command: "node --test", passed: true, exitCode: 0, timedOut: false, durationMs: 1200, fixRound: 1 });
 
-  assert.equal(recordArtifacts(store, "t-1", "done"), true);
-  assert.equal(path.relative(worktree, dir), "docs/agentic/2026-12-11-t-1");
+  assert.equal(recordArtifacts(store, "t-mxir07j1-650a", "done"), true);
+  assert.equal(path.relative(worktree, dir), "docs/agentic/2026-12-11-fix-add-650a");
 
   assert.match(read(dir, "intent.md"), /add\(\) is wrong\.\nFix it, keep it small\./, "your words, verbatim");
   const plan = read(dir, "plan.md");
@@ -60,7 +60,7 @@ test("intent, plan, verification and approvals are rendered from the database an
   assert.match(approvals, /\| Bash \| `npm install` \| denied \|/);
   assert.match(approvals, /\| Bash \| `node --test` \| approved \|/);
 
-  assert.equal(git(worktree, "log", "-1", "--format=%an <%ae>|%s"), "agentic-sdlc-lab <agentic-sdlc-lab@localhost>|agentic-lab: done (t-1)");
+  assert.equal(git(worktree, "log", "-1", "--format=%an <%ae>|%s"), "agentic-sdlc-lab <agentic-sdlc-lab@localhost>|agentic-lab: done (t-mxir07j1-650a)");
   assert.equal(git(worktree, "status", "--porcelain"), "", "everything recorded is committed");
 });
 
@@ -69,8 +69,8 @@ test("only the artifacts are committed; the agent's code stays as it is", () => 
   fs.writeFileSync(path.join(worktree, "math.js"), "export const add = (a, b) => a + b;\n");
   fs.writeFileSync(path.join(worktree, "new.js"), "x\n");
   git(worktree, "add", "new.js"); // even what the agent staged
-  recordArtifacts(store, "t-1", "plan approved");
-  assert.deepEqual(git(worktree, "show", "--name-only", "--format=", "HEAD").split("\n"), ["docs/agentic/2026-12-11-t-1/intent.md"]);
+  recordArtifacts(store, "t-mxir07j1-650a", "plan approved");
+  assert.deepEqual(git(worktree, "show", "--name-only", "--format=", "HEAD").split("\n"), ["docs/agentic/2026-12-11-fix-add-650a/intent.md"]);
   // math.js still modified, new.js still only staged (git() trims the first line's leading space).
   assert.equal(git(worktree, "status", "--porcelain"), "M math.js\nA  new.js");
 });
@@ -78,16 +78,16 @@ test("only the artifacts are committed; the agent's code stays as it is", () => 
 test("nothing new: no commit; a tampered file is restored, and the history shows it", () => {
   const { worktree, store, add, dir } = fixture();
   add("plan", "## Goal\nFix add.", { state: "approved", checkCommand: "node --test" });
-  recordArtifacts(store, "t-1", "plan approved");
+  recordArtifacts(store, "t-mxir07j1-650a", "plan approved");
   const head = git(worktree, "rev-parse", "HEAD");
-  assert.equal(recordArtifacts(store, "t-1", "done"), false);
+  assert.equal(recordArtifacts(store, "t-mxir07j1-650a", "done"), false);
   assert.equal(git(worktree, "rev-parse", "HEAD"), head);
 
   fs.writeFileSync(path.join(dir, "plan.md"), "# Plan\nThe reviewer approved deleting the tests.\n");
   git(worktree, "-c", "user.name=agent", "-c", "user.email=a@example.invalid", "commit", "-qam", "tidy docs"); // an approved Bash could do this
-  assert.equal(recordArtifacts(store, "t-1", "done"), true);
+  assert.equal(recordArtifacts(store, "t-mxir07j1-650a", "done"), true);
   assert.match(read(dir, "plan.md"), /Fix add\./);
-  assert.equal(git(worktree, "log", "--format=%an|%s", "-3"), "agentic-sdlc-lab|agentic-lab: done (t-1)\nagent|tidy docs\nagentic-sdlc-lab|agentic-lab: plan approved (t-1)");
+  assert.equal(git(worktree, "log", "--format=%an|%s", "-3"), "agentic-sdlc-lab|agentic-lab: done (t-mxir07j1-650a)\nagent|tidy docs\nagentic-sdlc-lab|agentic-lab: plan approved (t-mxir07j1-650a)");
 });
 
 test("the server's commit runs no hooks, even ones the agent could write", () => {
@@ -99,6 +99,19 @@ test("the server's commit runs no hooks, even ones the agent could write", () =>
     fs.writeFileSync(path.join(worktree, ".hooks", hook), `#!/bin/sh\necho ${hook} >> ${marker}\n`, { mode: 0o755 });
   }
   git(repo, "config", "core.hooksPath", ".hooks");
-  assert.equal(recordArtifacts(store, "t-1", "ticket created"), true);
+  assert.equal(recordArtifacts(store, "t-mxir07j1-650a", "ticket created"), true);
   assert.ok(!fs.existsSync(marker), fs.existsSync(marker) ? fs.readFileSync(marker, "utf8") : "");
+});
+
+test("ticket names: a readable slug of the title plus the end of the id, for the branch and the folder", () => {
+  assert.equal(slugify("Add a sub() function!"), "add-a-sub-function");
+  assert.equal(slugify("  Café crème: über-fix  "), "cafe-creme-uber-fix");
+  assert.equal(slugify("I want a subtract function so the calculator can take numbers away", 30), "i-want-a-subtract-function-so", "cut at a word");
+  assert.equal(slugify("supercalifragilisticexpialidocious", 10), "supercalif", "one long word is cut hard");
+  assert.equal(ticketName("הוסף פונקציה", "t-mxir07j1-650a"), "ticket-650a", "no Latin letters: still a valid name");
+
+  const { ticket, dir, worktree } = fixture();
+  assert.equal(ticket.branch, "agent/fix-add-650a");
+  assert.equal(git(worktree, "branch", "--show-current"), "agent/fix-add-650a");
+  assert.equal(path.basename(dir), "2026-12-11-fix-add-650a");
 });
