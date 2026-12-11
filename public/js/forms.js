@@ -9,6 +9,7 @@ import { state } from "./state.js";
 
 let forms = [];
 let formId = null; // null: Blank, free text
+let formErrors = []; // the repo's forms that couldn't be read: a note for whoever maintains them, not an error for you
 
 export function renderPicker() {
   const choices = [...forms.map((f) => [f.id, f.name, f.description]), [null, "Blank", "Free text, no form"]];
@@ -26,6 +27,10 @@ export function renderPicker() {
       }, name),
     )),
     el("span", { className: "muted" }, chosen?.[2] ?? ""),
+    formErrors.length
+      ? el("span", { className: "form-note", tabIndex: 0, role: "note", title: formErrors.join("\n"), ariaLabel: `Intent forms that couldn't be read: ${formErrors.join("; ")}` },
+          `${formErrors.length} form${formErrors.length === 1 ? "" : "s"} couldn't be read`)
+      : "",
   );
 }
 
@@ -78,11 +83,10 @@ export async function loadForms() {
   if (!repo) return;
   const { forms: list, errors } = await api("GET", `/api/intent-forms?repo=${encodeURIComponent(repo)}`);
   forms = list;
+  formErrors = errors;
   if (!forms.some((f) => f.id === formId)) formId = (forms.find((f) => f.id === "feature") ?? forms[0])?.id ?? null;
   renderPicker();
   renderFields();
-  $("form-errors").hidden = !errors.length;
-  $("form-errors").textContent = errors.length ? `Some intent forms couldn't be read: ${errors.join("; ")}` : "";
 }
 
 // What you typed stays when you close the dialog; a ticket created resets it.

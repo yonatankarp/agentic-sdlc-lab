@@ -22,3 +22,6 @@ form#new > input[name="title"] { font-size: var(--text-lg); padding: 8px 12px; }
 #fields textarea[name="prompt"] { min-height: 160px; }
 #fields textarea.code { font-family: ui-monospace, monospace; }
 #fields .note { white-space: pre-wrap; }
+/* A broken form in the repo: a quiet note by the picker; the details on hover or focus. */
+.form-note { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; color: var(--label-2); font-size: var(--text-sm); cursor: help; border-radius: var(--r-sm); }
+.form-note::before { content: "⚠"; color: var(--tone-attention); }
