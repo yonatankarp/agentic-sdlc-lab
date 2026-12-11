@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createRunner, type Answer } from "./agent.ts";
-import { recordArtifacts } from "./artifacts.ts";
+import { dropEmptySections, intentTemplate, recordArtifacts } from "./artifacts.ts";
 import { createCheckRunner } from "./checks.ts";
 import { planPrompt, specPrompt } from "./phases.ts";
 import { hasApiToken, isAllowedRequest, loadOrCreateTokenHash } from "./guard.ts";
@@ -123,6 +123,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
     return;
   }
   if (req.method === "GET" && p === "/api/events") return streamEvents(req, res);
+  if (req.method === "GET" && p === "/api/intent-template") return send(res, 200, { template: intentTemplate(repo) });
   if (req.method === "GET" && p === "/api/tickets") return send(res, 200, { repo, tickets: store.listTickets() });
   if (req.method === "GET" && (match = m(/^\/api\/tickets\/([\w-]+)$/))) {
     const ticket = ticketOr404(match[1]);
@@ -131,8 +132,10 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
 
   if (req.method === "POST" && p === "/api/tickets") {
     const body = await readJson(req);
-    const prompt = text(body.prompt, "prompt", 20_000);
-    const title = text(body.title, "title", 200, false) || prompt.split("\n")[0].slice(0, 80);
+    const prompt = dropEmptySections(text(body.prompt, "prompt", 20_000));
+    if (!prompt) throw new HttpError(400, "Describe what you want: fill in at least one section");
+    const firstLine = prompt.split("\n").find((l) => l.trim() && !/^#{1,6} /.test(l)) ?? prompt;
+    const title = text(body.title, "title", 200, false) || firstLine.slice(0, 80);
     const model = typeof body.model === "string" && MODELS.includes(body.model) ? body.model : "sonnet";
     const specFirst = body.specFirst !== false; // requirements first unless you untick it (small fixes)
     const id = `t-${Date.now().toString(36)}-${randomUUID().slice(0, 4)}`;

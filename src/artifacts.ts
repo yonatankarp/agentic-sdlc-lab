@@ -29,6 +29,50 @@ function fenced(text: string): string {
   return `${fence}\n${text.replace(/\n$/, "")}\n${fence}`;
 }
 
+/**
+ * The intent template, from the playbook's intent.md. You fill what you know; empty sections are dropped.
+ * A repo can commit its own at INTENT_TEMPLATE_PATH, like an organization's agreed template.
+ */
+export const INTENT_TEMPLATE = ["Problem", "Proposed outcome", "Affected users and systems", "Constraints", "Open questions"]
+  .map((h) => `## ${h}\n\n`)
+  .join("\n");
+export const INTENT_TEMPLATE_PATH = path.join(ARTIFACTS_ROOT, "templates", "intent.md");
+
+/** The repo's committed template (HEAD, so an agent's uncommitted or unmerged edits don't count), else the built-in. */
+export function intentTemplate(repo: string): string {
+  try {
+    return execFileSync("git", [...GIT, "show", `HEAD:${INTENT_TEMPLATE_PATH}`], { cwd: repo, encoding: "utf8", stdio: "pipe" });
+  } catch {
+    return INTENT_TEMPLATE;
+  }
+}
+
+/**
+ * Drops headings with nothing under them (unless a deeper heading follows), and their blank lines, so an
+ * untouched template is empty. Everything else stays as written. Lines in code fences are never headings.
+ */
+export function dropEmptySections(text: string): string {
+  const lines = text.split("\n");
+  let fence = false;
+  const level = lines.map((l) => {
+    if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+    return fence ? 0 : (/^(#{1,6}) /.exec(l)?.[1].length ?? 0);
+  });
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (level[i]) {
+      let j = i + 1;
+      while (j < lines.length && !level[j] && !lines[j].trim()) j++;
+      if (j === lines.length || (level[j] && level[j] <= level[i])) {
+        i = j - 1; // skip the heading and its blank lines
+        continue;
+      }
+    }
+    out.push(lines[i]);
+  }
+  return out.join("\n").trim();
+}
+
 export function renderIntent(t: Ticket): string {
   return `# Intent: ${t.title}
 
@@ -38,8 +82,6 @@ export function renderIntent(t: Ticket): string {
 | Created | ${when(t.createdAt)} |
 | Branch | \`${t.branch}\` |
 | Model | ${t.model} |
-
-## Request, as written
 
 ${t.prompt}
 `;

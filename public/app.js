@@ -285,3 +285,11 @@ $("d-close").onclick = () => {
 
 connect();
 loadTickets().catch(report);
+// The intent template (the repo's own, or the built-in): defaultValue, so the form's reset() brings it back.
+api("GET", "/api/intent-template")
+  .then(({ template }) => {
+    const box = $("new").prompt;
+    if (!box.value) box.value = template;
+    box.defaultValue = template;
+  })
+  .catch(report);
