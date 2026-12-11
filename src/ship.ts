@@ -5,6 +5,7 @@ import type { EventEmitter } from "node:events";
 import { promisify } from "node:util";
 import { artifactDir, labGit } from "./artifacts.ts";
 import { parseGitHub } from "./repos.ts";
+import { STATUSES } from "./statuses.ts";
 import type { Item, Status, Store, Ticket } from "./store.ts";
 
 /**
@@ -38,15 +39,7 @@ export function githubOrigin(repo: string): { owner: string; name: string } | nu
   }
 }
 
-/** The branch name behind `ref` at ticket creation: HEAD's branch (null if detached), or a clone's default branch. */
-export function branchOf(repo: string, ref: string): string | null {
-  try {
-    const name = execFileSync("git", ["symbolic-ref", "--quiet", "--short", ref], { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim();
-    return ref === "HEAD" ? name : name.replace(/^origin\//, "");
-  } catch {
-    return null;
-  }
-}
+export type Shipper = ReturnType<typeof createShipper>;
 
 export function createShipper(deps: ShipDeps) {
   const { store, events, addItem } = deps;
@@ -135,7 +128,7 @@ export function createShipper(deps: ShipDeps) {
     /** The Ship button: a PR (or a retry) for GitHub repos, a local merge otherwise. Throws a message for the user. */
     async ship(id: string): Promise<void> {
       const t = store.getTicket(id)!;
-      if (!["done", "ship_failed"].includes(t.status)) throw new Error(`A ${t.status} ticket can't ship`);
+      if (!STATUSES[t.status].shippable) throw new Error(`A ${t.status} ticket can't ship`);
       if (!deps.diff(t).trim()) throw new Error("The ticket changed nothing: there's nothing to ship");
       if (!githubOrigin(t.repo)) return mergeLocally(t);
       setStatus(id, "shipping");

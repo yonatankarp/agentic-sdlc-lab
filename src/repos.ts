@@ -139,3 +139,13 @@ export function baseRef(repo: string, s: RepoSettings): string {
 export function fetchClone(repo: string, s: RepoSettings): void {
   if (baseRef(repo, s) !== "HEAD") execFileSync("git", ["fetch", "--quiet", "origin"], { cwd: repo, stdio: "pipe", timeout: 5 * 60_000 });
 }
+
+/** The branch name behind `ref` at ticket creation: HEAD's branch (null if detached), or a clone's default branch. */
+export function branchOf(repo: string, ref: string): string | null {
+  try {
+    const name = execFileSync("git", ["symbolic-ref", "--quiet", "--short", ref], { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim();
+    return ref === "HEAD" ? name : name.replace(/^origin\//, "");
+  } catch {
+    return null;
+  }
+}

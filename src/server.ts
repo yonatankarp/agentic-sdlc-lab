@@ -3,26 +3,30 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFile, execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { createRunner, type Answer } from "./agent.ts";
+import { createRunner } from "./agent.ts";
 import { recordArtifacts } from "./artifacts.ts";
-import { loadForms, renderAnswers } from "./intent.ts";
 import { createCheckRunner } from "./checks.ts";
-import { planPrompt, specPrompt } from "./phases.ts";
 import { hasApiToken, isAllowedRequest, loadOrCreateTokenHash } from "./guard.ts";
-import { EFFORTS, modelSettings, ticketModels, TIERS } from "./models.ts";
-import { openStore, type Ticket } from "./store.ts";
+import { type Feature, HttpError, router, send } from "./http.ts";
+import { modelSettings } from "./models.ts";
 import { TEST_PATTERNS } from "./permissions.ts";
-import { baseRef, cloneGitHub, fetchClone, listRepos, repoRoots, resolveRepo, type RepoSettings } from "./repos.ts";
-import { assertGitRepo, createWorktree, reviewDiff } from "./worktree.ts";
-import { branchOf, createShipper, gh, githubOrigin } from "./ship.ts";
+import { baseRef, listRepos, repoRoots, type RepoSettings } from "./repos.ts";
+import { approvals } from "./routes/approvals.ts";
+import { debug } from "./routes/debug.ts";
+import { eventStream } from "./routes/events.ts";
+import { repoPicker } from "./routes/repos.ts";
+import { settings } from "./routes/settings.ts";
+import { shipping } from "./routes/ship.ts";
+import { staticFiles } from "./routes/static.ts";
+import { tickets } from "./routes/tickets.ts";
+import { createShipper, gh } from "./ship.ts";
+import { openStore, type Ticket } from "./store.ts";
+import { assertGitRepo, reviewDiff } from "./worktree.ts";
 
+/** The composition root: settings from the environment, the parts wired together, the features' routes, listen. */
 const PORT = Number(process.env.PORT ?? 3457);
-// Statuses that accept a follow-up message (checks_failed: "here's a hint, try again").
-// pr_open: a follow-up's commits go to the same PR. merged and pr_closed have no worktree any more.
-const FINISHED = ["done", "failed", "interrupted", "cancelled", "checks_failed", "review_failed", "ship_failed", "pr_open"];
 
 // TARGET_REPO is optional: it's added to the repos you can pick, and the form starts on it.
 let targetRepo: string | null = null;
@@ -81,202 +85,20 @@ const pollPrs = () => shipper.poll().catch((e) => console.error(`Checking pull r
 void pollPrs();
 setInterval(pollPrs, Number(process.env.PR_POLL_MIN ?? 3) * 60_000).unref();
 
-const PUBLIC = path.join(import.meta.dirname, "..", "public");
-const STATIC: Record<string, [file: string, type: string]> = {
-  "/": ["index.html", "text/html; charset=utf-8"],
-  "/app.js": ["app.js", "text/javascript; charset=utf-8"],
-  // Markdown for the drawer (step 06): marked turns it into HTML, DOMPurify keeps only what app.js allows.
-  "/vendor/marked.js": ["../node_modules/marked/lib/marked.umd.js", "text/javascript; charset=utf-8"],
-  "/vendor/purify.js": ["../node_modules/dompurify/dist/purify.js", "text/javascript; charset=utf-8"],
-};
-// Defense in depth: even if agent text slipped into the DOM as HTML, inline scripts would not run.
-const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
-
-class HttpError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
-
-function send(res: http.ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "Content-Type": "application/json" });
-  res.end(JSON.stringify(body));
-}
-
-async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
-  let raw = "";
-  for await (const chunk of req) {
-    raw += chunk;
-    if (raw.length > 1_000_000) throw new HttpError(413, "Body too large");
-  }
-  try {
-    const body = JSON.parse(raw || "{}");
-    if (body && typeof body === "object" && !Array.isArray(body)) return body;
-  } catch {}
-  throw new HttpError(400, "Body must be a JSON object");
-}
-
-function text(value: unknown, field: string, max: number, required = true): string {
-  const s = typeof value === "string" ? value.trim() : "";
-  if (required && !s) throw new HttpError(400, `${field} is required`);
-  if (s.length > max) throw new HttpError(400, `${field} is longer than ${max} characters`);
-  return s;
-}
-
-/** A repo the request names, if the lab may use it (see repos.ts); a 400 saying why otherwise. */
-function repoOr400(input: unknown): string {
-  try {
-    return resolveRepo(input, repos);
-  } catch (e) {
-    throw new HttpError(400, (e as Error).message);
-  }
-}
-
-function ticketOr404(id: string): Ticket {
-  const t = store.getTicket(id);
-  if (!t) throw new HttpError(404, "No such ticket");
-  return t;
-}
-
-function streamEvents(req: http.IncomingMessage, res: http.ServerResponse): void {
-  res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
-  const forward = (name: string) => (data: unknown) => res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
-  const listeners = { ticket: forward("ticket"), item: forward("item"), delta: forward("delta") };
-  for (const [name, fn] of Object.entries(listeners)) events.on(name, fn);
-  const heartbeat = setInterval(() => res.write(": ping\n\n"), 25_000);
-  req.on("close", () => {
-    clearInterval(heartbeat);
-    for (const [name, fn] of Object.entries(listeners)) events.off(name, fn);
-  });
-}
-
-async function route(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-  const url = new URL(req.url ?? "/", "http://localhost");
-  const p = url.pathname;
-  const m = (re: RegExp) => p.match(re);
-  let match: RegExpMatchArray | null;
-
-  if (req.method === "GET" && STATIC[p]) {
-    const [file, type] = STATIC[p];
-    res.writeHead(200, { "Content-Type": type, "Content-Security-Policy": CSP });
-    res.end(fs.readFileSync(path.join(PUBLIC, file)));
-    return;
-  }
-  if (req.method === "GET" && p === "/api/events") return streamEvents(req, res);
-  if (req.method === "GET" && p === "/api/models") return send(res, 200, { tiers: TIERS, efforts: EFFORTS, defaults: models.defaults });
-  if (req.method === "GET" && p === "/api/repos") return send(res, 200, { repos: listRepos(repos), selected: targetRepo, roots: repos.roots });
-  if (req.method === "POST" && p === "/api/repos") {
-    const github = text((await readJson(req)).github, "github", 300);
-    try {
-      const dir = await cloneGitHub(github, repos);
-      return send(res, 201, listRepos(repos).find((r) => r.path === dir));
-    } catch (e) {
-      throw new HttpError(400, (e as Error).message);
-    }
-  }
-  if (req.method === "GET" && p === "/api/intent-forms") return send(res, 200, loadForms(repoOr400(url.searchParams.get("repo"))));
-  if (req.method === "GET" && p === "/api/tickets") return send(res, 200, { tickets: store.listTickets() });
-  if (req.method === "GET" && (match = m(/^\/api\/tickets\/([\w-]+)$/))) {
-    const ticket = ticketOr404(match[1]);
-    // github: Ship opens a PR (else it merges locally).
-    return send(res, 200, { ticket, items: store.listItems(ticket.id), github: !!githubOrigin(ticket.repo), timeline: store.listStatusLog(ticket.id) });
-  }
-  if (req.method === "GET" && (match = m(/^\/api\/tickets\/([\w-]+)\/diff$/))) {
-    const ticket = ticketOr404(match[1]);
-    if (!fs.existsSync(ticket.worktree)) throw new HttpError(410, ticket.prUrl ? `The worktree is removed: see ${ticket.prUrl}` : "The worktree is removed");
-    return send(res, 200, { diff: changeOf(ticket) });
-  }
-  if (req.method === "POST" && (match = m(/^\/api\/tickets\/([\w-]+)\/ship$/))) {
-    const ticket = ticketOr404(match[1]);
-    try {
-      await shipper.ship(ticket.id);
-    } catch (e) {
-      throw new HttpError(409, (e as Error).message);
-    }
-    return send(res, 200, store.getTicket(ticket.id));
-  }
-
-  if (req.method === "POST" && p === "/api/tickets") {
-    const body = await readJson(req);
-    const repo = repoOr400(body.repo);
-    // A filled-in intent form (checked against the form, written as Markdown), or free text ("Blank", curl).
-    let prompt: string;
-    let titlePrefix = "";
-    if (body.form !== undefined) {
-      const form = loadForms(repo).forms.find((f) => f.id === body.form);
-      if (!form) throw new HttpError(400, `There is no intent form "${String(body.form)}"`);
-      try {
-        prompt = renderAnswers(form, body.answers as Record<string, unknown>);
-      } catch (e) {
-        throw new HttpError(400, (e as Error).message);
-      }
-      titlePrefix = form.title;
-    } else prompt = text(body.prompt, "prompt", 20_000);
-    const firstLine = prompt.split("\n").find((l) => l.trim() && !/^(#{1,6} |`{3,})/.test(l)) ?? prompt;
-    const title = text(body.title, "title", 200, false) || (titlePrefix + firstLine.trim()).slice(0, 80);
-    let chosen;
-    try {
-      chosen = ticketModels(body.models, models);
-    } catch (e) {
-      throw new HttpError(400, (e as Error).message);
-    }
-    const specFirst = body.specFirst !== false; // requirements first unless you untick it (small fixes)
-    const id = `t-${Date.now().toString(36)}-${randomUUID().slice(0, 4)}`;
-    try {
-      fetchClone(repo, repos); // a GitHub clone: branch from what's on GitHub now
-    } catch (e) {
-      throw new HttpError(502, `Could not fetch ${repo} from GitHub: ${(e as Error).message}`);
-    }
-    const base = baseRef(repo, repos);
-    const { branch, worktree } = createWorktree(repo, worktreeRoot, id, title, base);
-    const ticket: Ticket = { id, repo, baseBranch: branchOf(repo, base), prUrl: null, title, prompt, models: chosen, status: "queued", phase: specFirst ? "spec" : "plan", branch, worktree, sessionId: null, checkCommand: null, costUsd: 0, priorCostUsd: 0, createdAt: Date.now() };
-    store.createTicket(ticket);
-    runner.addItem(id, { kind: "user", text: prompt, meta: {} });
-    runner.record(id, "ticket created");
-    runner.enqueue(id, specFirst ? specPrompt(prompt) : planPrompt(prompt), false);
-    return send(res, 201, store.getTicket(id));
-  }
-  if (req.method === "POST" && (match = m(/^\/api\/tickets\/([\w-]+)\/messages$/))) {
-    const ticket = ticketOr404(match[1]);
-    if (!FINISHED.includes(ticket.status)) throw new HttpError(409, "The ticket is still running");
-    const prompt = text((await readJson(req)).prompt, "prompt", 20_000);
-    runner.addItem(ticket.id, { kind: "user", text: prompt, meta: {} });
-    runner.enqueue(ticket.id, prompt, true);
-    return send(res, 202, { ok: true });
-  }
-  if (req.method === "POST" && (match = m(/^\/api\/tickets\/([\w-]+)\/spec$/))) {
-    const ticket = ticketOr404(match[1]);
-    const body = await readJson(req);
-    const approve = body.approve === true;
-    const feedback = text(body.feedback, "feedback", 20_000, !approve); // sending a spec back needs a reason
-    if (!runner.reviewSpec(ticket.id, approve, feedback)) throw new HttpError(409, "The ticket has no spec waiting for review");
-    return send(res, 202, { ok: true });
-  }
-  if (req.method === "POST" && (match = m(/^\/api\/tickets\/([\w-]+)\/plan$/))) {
-    const ticket = ticketOr404(match[1]);
-    const body = await readJson(req);
-    const approve = body.approve === true;
-    const feedback = text(body.feedback, "feedback", 20_000, !approve); // sending a plan back needs a reason
-    // As you edited it; "" = no checks; absent = the one the plan proposed.
-    const checkCommand = body.checkCommand === undefined ? undefined : text(body.checkCommand, "checkCommand", 2_000, false);
-    if (!runner.reviewPlan(ticket.id, approve, feedback, checkCommand)) throw new HttpError(409, "The ticket has no plan waiting for review");
-    return send(res, 202, { ok: true });
-  }
-  if (req.method === "POST" && (match = m(/^\/api\/tickets\/([\w-]+)\/cancel$/))) {
-    ticketOr404(match[1]);
-    return send(res, runner.cancel(match[1]) ? 202 : 409, { ok: true });
-  }
-  if (req.method === "POST" && (match = m(/^\/api\/requests\/([\w-]+)$/))) {
-    const body = await readJson(req);
-    const answers = body.answers && typeof body.answers === "object" ? (body.answers as Record<string, string>) : undefined;
-    const answer: Answer = { allow: body.allow === true, answers, message: text(body.message, "message", 2_000, false) };
-    if (!runner.answer(match[1], answer)) throw new HttpError(404, "No pending request with that id");
-    return send(res, 200, { ok: true });
-  }
-  throw new HttpError(404, "Not found");
-}
+// Each feature brings its routes (and, for some, fields of a ticket's detail). Order: the first match wins.
+const shipFeature = shipping(store, shipper, changeOf);
+const debugFeature = debug(store);
+const features: Feature[] = [
+  staticFiles(),
+  eventStream(events),
+  settings(models),
+  repoPicker(repos, targetRepo),
+  tickets({ store, runner, repos, models, worktreeRoot, details: [shipFeature, debugFeature].flatMap((f) => (f.detail ? [f.detail] : [])) }),
+  approvals(store, runner),
+  shipFeature,
+  debugFeature,
+];
+const route = router(features.flatMap((f) => f.routes));
 
 const server = http.createServer(async (req, res) => {
   if (!isAllowedRequest(req.headers, PORT)) return send(res, 403, { error: "Forbidden" });

@@ -1,0 +1,2 @@
+.item.check.pass { border-color: var(--good); }
+.item.check.fail { border-color: var(--bad); }

@@ -1,11 +1,8 @@
+import { STATUSES, type Status, type StatusInfo } from "./statuses.ts";
 import { DatabaseSync } from "node:sqlite";
 import { legacyModels, type PhaseModels } from "./models.ts";
 
-export type Status =
-  | "queued" | "running" | "needs_input" | "spec_review" | "plan_review" | "checking" | "checks_failed" | "reviewing" | "review_failed"
-  | "done" | "failed" | "interrupted" | "cancelled"
-  // Step 05: done → shipping → pr_open → merged | pr_closed (GitHub), or done → merged (a local merge).
-  | "shipping" | "ship_failed" | "pr_open" | "merged" | "pr_closed";
+export type { Status } from "./statuses.ts";
 export type ItemKind = "user" | "assistant" | "thinking" | "tool" | "request" | "spec" | "plan" | "check" | "review" | "result" | "error" | "ship"
   // Step 06, for the Debug tab only: what a tool returned, and one item per agent run (its setup, then its stats).
   | "tool_result" | "run";
@@ -212,14 +209,14 @@ export function openStore(file: string) {
     markInterrupted(): number {
       db.exec(`UPDATE items SET meta = json_set(meta, '$.state', 'expired')
                WHERE kind = 'request' AND json_extract(meta, '$.state') = 'pending'`);
-      const now = Date.now();
-      const stopped = `status IN ('queued', 'running', 'needs_input', 'checking', 'reviewing')`;
-      db.prepare(`INSERT INTO status_log SELECT id, 'interrupted', ? FROM tickets WHERE ${stopped}`).run(now);
-      const r = db.prepare(`UPDATE tickets SET status = 'interrupted' WHERE ${stopped}`).run();
-      // A push or PR cut off: the work is done, so Ship can try again (no agent run needed).
-      db.prepare(`INSERT INTO status_log SELECT id, 'ship_failed', ? FROM tickets WHERE status = 'shipping'`).run(now);
-      const s = db.prepare(`UPDATE tickets SET status = 'ship_failed' WHERE status = 'shipping'`).run();
-      return Number(r.changes) + Number(s.changes);
+      // Each status the restart cut off becomes its afterRestart (statuses.ts): a run was going, or a push.
+      let changed = 0;
+      for (const [from, info] of Object.entries(STATUSES) as [Status, StatusInfo][]) {
+        if (!info.afterRestart) continue;
+        db.prepare(`INSERT INTO status_log SELECT id, ?, ? FROM tickets WHERE status = ?`).run(info.afterRestart, Date.now(), from);
+        changed += Number(db.prepare(`UPDATE tickets SET status = ? WHERE status = ?`).run(info.afterRestart, from).changes);
+      }
+      return changed;
     },
   };
 }

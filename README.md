@@ -25,6 +25,7 @@ The lessons in [`docs/lessons/`](docs/lessons/) walk through the code line by li
 | [05](docs/steps/05-ship.md) | Ship | A diff view; once the review passes, a GitHub repo gets a pull request on its own, any other repo a local merge on your button; a merged or closed PR removes the worktree | ✅ |
 | 05b | CI agents | An agent reviewing or fixing PRs in GitHub Actions | |
 | [06](docs/steps/06-observe.md) | Observe | A Debug tab per ticket (each agent run's tokens, cost and time; the status timeline; every tool call with its result and how it was allowed; commands and skills), and Markdown in the conversation | ✅ |
+| [06c](docs/steps/06c-slices.md) | Feature slices | No behaviour change: each feature owns its files (routes, flow, UI modules, CSS), so a new feature stops touching the same five files | ✅ |
 | 06b | Evals | A small eval set to compare models and prompts | |
 | 07 | Context | The target repo's CLAUDE.md (loaded without its settings), skills, MCP (tickets from an issue tracker) | |
 | 08 | Scale | 2–3 tickets at once; the agent's Bash runs in the step 03 sandbox instead of asking each time | |
@@ -68,8 +69,12 @@ npm run check  # type-check
 ## Layout
 
 ```
-src/server.ts       HTTP API + SSE, wiring
-src/agent.ts        runs a ticket through the SDK, permission requests, plan review, message → item mapping
+src/server.ts       the composition root: settings, parts wired together, the features' routes
+src/http.ts         router and helpers for the routes
+src/routes/         HTTP routes, one file per feature (tickets, approvals, ship, debug, repos, settings, events, static)
+src/statuses.ts     every status: its column and what it allows
+src/agent.ts        runs a ticket through the SDK: session, permission requests, cost, message → item mapping
+src/flow/           what happens around a run: checks loop, review loop, spec and plan gates, the Debug record
 src/phases.ts       the process: spec → plan (read-only) → approval → build → review, tools and prompts per phase
 src/models.ts       tiers and the models they stand for, effort per phase, a ticket's overrides, escalation
 src/permissions.ts  what runs without asking; what counts as a test
@@ -81,6 +86,6 @@ src/worktree.ts     git worktree per ticket; the diff the reviewer reads
 src/repos.ts        which repos can be picked; cloning from GitHub
 src/ship.ts         pull requests, local merges, worktree cleanup
 src/guard.ts        localhost-only request check, API token
-public/             board UI (no framework, no build; marked and DOMPurify served from node_modules)
+public/js/, css/    board UI as ES modules and CSS per feature (no framework, no build; marked and DOMPurify served from node_modules)
 templates/intent/   the built-in intent forms (Feature, Bug)
 ```

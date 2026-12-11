@@ -1,0 +1,6 @@
+#board { flex: 1; display: grid; grid-template-columns: repeat(5, minmax(150px, 1fr)); gap: 10px; min-height: 0; }
+.column { background: color-mix(in srgb, var(--line) 35%, transparent); border-radius: 8px; padding: 8px; overflow-y: auto; }
+.column h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 2px 4px 8px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin-bottom: 8px; cursor: pointer; }
+.card.selected { border-color: var(--accent); }
+.card .title { font-weight: 600; }
