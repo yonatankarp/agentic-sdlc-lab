@@ -1,4 +1,4 @@
-import { after, before, test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import net from "node:net";
@@ -9,15 +9,13 @@ import { createCheckRunner, runSandboxed, sandboxPolicy, startSandbox, toolchain
 
 // The real sandbox, on whatever OS this runs. Skipped (and said so) where it can't start, e.g. Windows
 // before its one-time install: the server refuses to start there too.
-const deps = SandboxManager.isSupportedPlatform() ? await SandboxManager.checkDependenciesAsync() : { errors: ["unsupported OS"] };
-const sbx = { skip: deps.errors.length > 0 && `no sandbox here: ${deps.errors.join("; ")}` };
+const sbxError = await startSandbox([]).then(() => "", (e: Error) => e.message);
+if (sbxError && process.env.REQUIRE_SANDBOX) throw new Error(sbxError); // CI: a skip would look like a pass
+const sbx = { skip: sbxError ? `no sandbox here: ${sbxError}` : false }; // node:test skips on "" too
 const darwin = process.platform === "darwin";
 // Denied quickly by the sandbox, not by a timeout. macOS says EPERM; Linux has no network namespace at all.
 const DENIED = darwin ? /EPERM/ : /EPERM|EACCES|ENETUNREACH|ENOENT|EAI_AGAIN/;
 
-before(async () => {
-  if (!sbx.skip) await startSandbox([]);
-});
 after(() => SandboxManager.reset()); // its proxies would keep the test process alive
 
 // A fake home with the folders a check may use, plus a secret it must not read.
@@ -166,7 +164,8 @@ test("the lab's data folder stays unreadable even outside home: lab.db, other ti
 });
 
 test("toolchainDirs: the top folder in home of each PATH entry, never home itself", () => {
-  const home = "/Users/me";
-  const env = { PATH: `/Users/me/.sdkman/candidates/java/current/bin:/opt/homebrew/bin:/Users/me:relative/bin:/Users/me/.nvm/versions/node/v26/bin`, JAVA_HOME: "/Users/me/.sdkman/candidates/java/current" };
-  assert.deepEqual(toolchainDirs(env, home).sort(), ["/Users/me/.nvm", "/Users/me/.sdkman"]);
+  const home = path.resolve("/Users/me"); // D:\Users\me on Windows
+  const java = path.join(home, ".sdkman/candidates/java/current");
+  const PATH = [path.join(java, "bin"), path.resolve("/opt/homebrew/bin"), home, "relative/bin", path.join(home, ".nvm/versions/node/v26/bin")].join(path.delimiter);
+  assert.deepEqual(toolchainDirs({ PATH, JAVA_HOME: java }, home).sort(), [path.join(home, ".nvm"), path.join(home, ".sdkman")]);
 });

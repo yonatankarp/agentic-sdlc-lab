@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { SandboxManager, type SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
+import { SandboxManager, VENDORED_SRT_WIN_EXE, type SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
 
 export interface CheckResult {
   exitCode: number | null;
@@ -62,19 +62,24 @@ export async function startSandbox(allowedDomains: string[]): Promise<void> {
   const key = JSON.stringify(allowedDomains);
   if (started === key) return;
   if (!SandboxManager.isSupportedPlatform()) throw new Error(`Checks need a sandbox, and ${process.platform} isn't supported by it.`);
-  const deps = await SandboxManager.checkDependenciesAsync();
-  if (deps.errors.length) throw new Error(`The check sandbox can't start:\n- ${deps.errors.join("\n- ")}\n${INSTALL_HINT}`);
   if (started !== null) await SandboxManager.reset();
-  await SandboxManager.initialize(
+  started = null;
+  // The dependency check reads the started config (on Windows, to find the helper), so it runs after initialize.
+  const errors = await SandboxManager.initialize(
     {
       // Loopback for the check's own processes (Gradle's daemon and file locks). Linux ignores it: the
       // check gets its own network namespace, with a loopback of its own.
       network: { allowedDomains, deniedDomains: [], allowLocalBinding: true },
       filesystem: { denyRead: [], allowWrite: [], denyWrite: [] },
+      windows: { srtWin: { path: VENDORED_SRT_WIN_EXE } }, // the helper shipped in the npm package
     },
     undefined,
     true, // watch macOS's sandbox log, so denials can be named in the output
-  );
+  ).then(async () => (await SandboxManager.checkDependenciesAsync()).errors, (e: Error) => [e.message]);
+  if (errors.length) {
+    await SandboxManager.reset();
+    throw new Error(`The check sandbox can't start:\n- ${errors.join("\n- ")}\n${INSTALL_HINT}`);
+  }
   started = key;
 }
 

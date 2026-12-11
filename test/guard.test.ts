@@ -23,7 +23,8 @@ test("the token is made once, only its hash is saved, and the API needs it", () 
   const token = first.token!;
   assert.ok(token.length >= 43, "32 random bytes");
   assert.ok(!fs.readFileSync(file, "utf8").includes(token), "the file holds the hash, not the token");
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  // Windows has no Unix modes (Node reports 0o666); there the file is private by living in your profile.
+  if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
 
   const again = loadOrCreateTokenHash(file);
   assert.equal(again.token, undefined, "no new link on later starts");
