@@ -2,7 +2,7 @@
 
 06c gave every feature its own files, but the same few files still changed in almost every PR: `agent.ts` knew every phase (`if (phase === "review")`, `docReady`, `builtOk`), `server.ts` wired every feature's settings into the runner, `store.ts` carried every feature's columns, and `statuses.ts` listed every feature's statuses. Those files had more than one reason to change. That breaks the single-responsibility principle, whatever their size.
 
-This step inverts the dependency: **the core never names a feature, and a feature names only the core and its own files.** Only the two composition roots, `src/server.ts` and `public/js/main.js`, list the features. A new feature is a new folder plus one line in `server.ts` (and one `import` in `main.js` if it has UI). The rule holds for the server, the page and the tests, and `test/core/architecture.test.ts` checks it on every import.
+This step inverts the dependency: **the core never names a feature, and a feature names only the core and its own files.** Only the two composition roots, `src/server.ts` and `public/js/main.js`, list the features. A new feature is a new folder plus one line in `server.ts` (and one `import` in `main.js` if it has UI). The rule holds for the server and the page, and `test/core/architecture.test.ts` checks it on every import. The tests use the same folders, but a test may wire features together the way a composition root does: `test/lab.ts` builds a lab with all of them.
 
 No behaviour changes. See "How we know nothing changed".
 
@@ -97,6 +97,8 @@ A feature that needs a table brings `migrations`: SQL statements, run once each,
 
 - `src/server.ts`: one line in `features` (and its settings, if it has any);
 - `public/js/main.js`: one `import` if it has UI. Its stylesheet and its markup (the Spec first box, the Changes section) come from its own JS file now, not `index.html`.
+
+`index.html` is the page's shell: the header, the drawer frame and the new-ticket dialog's frame. The dialog is shared by three owners: tickets fills the form, the core renders the model picker into it, and gates adds Spec first. A new feature doesn't touch the shell. A change to the dialog's fixed fields (repo, title) still does.
 
 What is still shared, on purpose: the frozen migrations above. Everything else that two features share goes through the core.
 
