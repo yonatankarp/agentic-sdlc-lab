@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
-import { checkPolicy, createCheckRunner, runInSandbox, sandboxPolicy, startSandbox, toolchainDirs, type SandboxPaths } from "../src/checks.ts";
+import { checkPolicy, createCheckRunner, ENV_KEEP, parentFolders, runInSandbox, sandboxPolicy, startSandbox, toolchainDirs, type SandboxPaths } from "../src/checks.ts";
 
 // The real sandbox, on whatever OS this runs. Skipped (and said so) where it can't start, e.g. Windows
 // before its one-time install: the server refuses to start there too.
@@ -43,6 +43,8 @@ const LIST = (d: string) => `try { console.log(require("fs").readdirSync(${JSON.
 const WRITE = (...files: string[]) => `try { for (const f of ${JSON.stringify(files)}) require("fs").writeFileSync(f, "x") } catch (e) { console.log(e.message); process.exit(1) }`;
 const CONNECT = (target: string) => `require("net").connect(${target}).on("data", d => { console.log(String(d)); process.exit(0) }).on("error", e => { console.log(e.code); process.exit(1) })`;
 
+const keptEnv = Object.fromEntries(ENV_KEEP.flatMap((k) => (process.env[k] === undefined ? [] : [[k, process.env[k]!]])));
+
 // A fake home with the folders a check may use, plus a secret it must not read.
 function fixture() {
   const home = privateDir("lab-sbx-");
@@ -61,7 +63,7 @@ function fixture() {
     tmp: [path.join(home, dirs.tmp)],
   };
   const run = (command: string, o: { timeoutMs?: number; signal?: AbortSignal; domains?: string[] } = {}) =>
-    runInSandbox(p, o.domains ?? [], command, { PATH: process.env.PATH!, HOME: p.checkHome, SystemRoot: process.env.SystemRoot ?? "" }, o.timeoutMs ?? 20_000, o.signal ?? new AbortController().signal);
+    runInSandbox(p, o.domains ?? [], command, { ...keptEnv, HOME: p.checkHome }, o.timeoutMs ?? 20_000, o.signal ?? new AbortController().signal);
   return { p, run, probe: (code: string) => js(p.worktree, code) };
 }
 
@@ -75,6 +77,12 @@ test("each OS gets the policy it can enforce: per command, or (Windows) granted 
   const { session, command } = checkPolicy("win32", p);
   assert.deepEqual(command, {}, "no allowRead/allowWrite per command: the runtime throws on Windows");
   assert.deepEqual(session, { denyRead: [], allowRead: ["/h/w/t1", "/h/ch", "/r/.git", "/h/.sdkman"], allowWrite: ["/h/w/t1", "/h/ch"], denyWrite: ["/r/.git"] });
+});
+
+test("parentFolders: every folder above the grants, once, drive root left out", () => {
+  const w = path.win32;
+  assert.deepEqual(parentFolders(["C:\\Users\\me\\.lab\\worktrees\\t-1", "C:\\Users\\me\\.lab\\check-home"], w), ["C:\\Users\\me\\.lab\\worktrees", "C:\\Users\\me\\.lab", "C:\\Users\\me", "C:\\Users"]);
+  assert.deepEqual(parentFolders(["/a/b"]), ["/a"]);
 });
 
 test("a check runs in the worktree and reports exit code and output", sbx, async () => {

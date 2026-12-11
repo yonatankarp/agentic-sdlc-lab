@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -29,7 +29,7 @@ const MAX_OUTPUT = 64_000;
 // SDKMAN_*: where toolchains live (Gradle finds a project's JDK there). The last lines: what Windows programs need.
 // LOCALAPPDATA and ProgramData are for the runtime's Windows helper (srt-win), which keeps its write-grant records
 // there; it gives the check the sandbox account's own LOCALAPPDATA, so yours never reaches it.
-const ENV_KEEP = [
+export const ENV_KEEP = [
   "PATH", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "JAVA_HOME", "SDKMAN_DIR", "SDKMAN_CANDIDATES_DIR",
   "SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
   "LOCALAPPDATA", "ProgramData",
@@ -72,6 +72,28 @@ export function checkPolicy(platform: NodeJS.Platform, p: SandboxPaths): { sessi
   };
 }
 
+/**
+ * Every folder above the granted paths, drive root left out. On Windows a check runs as another account, and
+ * Node (realpath) and others look at each folder on the way to a file: without "read attributes" on those, a
+ * check in a private folder can't even start its script. The runtime grants that only with its profile grant.
+ */
+export function parentFolders(granted: string[], p: Pick<typeof path, "dirname"> = path): string[] {
+  const out = new Set<string>();
+  for (const g of granted) for (let d = p.dirname(g); p.dirname(d) !== d; d = p.dirname(d)) out.add(d);
+  return [...out];
+}
+
+const attributesGranted = new Set<string>();
+function grantParentAttributes(granted: string[]): void {
+  for (const dir of parentFolders(granted)) {
+    if (attributesGranted.has(dir)) continue;
+    attributesGranted.add(dir);
+    // (RA) on this folder only, not inherited: its name and dates, never its listing or contents. Folders we
+    // don't own (C:\Users) fail here, and already let every user in.
+    try { execFileSync("icacls", [dir, "/grant", "sandbox-runtime-users:(RA)"], { stdio: "ignore" }); } catch {}
+  }
+}
+
 let started: string | null = null; // the network allowlist (and on Windows the grants) the runtime was started with
 let trialPassed = false;
 let exitsOnSignal = false;
@@ -91,6 +113,7 @@ export function runInSandbox(
 ): Promise<CheckResult> {
   const { session, command: policy } = checkPolicy(process.platform, p);
   const run = async (): Promise<CheckResult> => {
+    if (session) grantParentAttributes([p.worktree, p.checkHome, p.gitDir, ...p.readable]);
     await startSandbox(allowedDomains, session);
     // Cancelled while waiting its turn (Windows) or while the sandbox restarted: don't start it at all.
     if (signal.aborted) return { exitCode: null, output: "Cancelled before the check started.", timedOut: false, durationMs: 0 };
