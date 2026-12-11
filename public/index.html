@@ -16,7 +16,7 @@
 </head>
 <body>
   <main>
-    <header><h1>Agentic SDLC Lab</h1><select id="repo-filter" aria-label="Show tickets of"><option value="">All repositories</option></select><button class="primary" type="button" id="new-open">New ticket</button></header>
+    <header><h1>Agentic SDLC Lab</h1><select id="repo-filter" aria-label="Show tickets of"><option value="">All repositories</option></select><button class="primary" type="button" id="new-open">＋ New ticket</button></header>
     <div id="board"></div>
   </main>
   <dialog id="new-dialog" aria-labelledby="new-heading">
@@ -30,7 +30,6 @@
       <input name="title" placeholder="Title (optional)" aria-label="Title">
       <div id="pick" role="group" aria-label="Kind of ticket"></div>
       <div id="fields"></div>
-      <div id="form-errors" class="needs" hidden></div>
       <details id="models"><summary>Models</summary><div id="model-rows"></div></details>
       <div class="dialog-foot">
         <label title="Agree on the requirements (what and why) before the implementation plan (how). Untick for small fixes."><input type="checkbox" name="specFirst" checked> Spec first</label>
@@ -40,21 +39,25 @@
   </dialog>
   <aside id="drawer" hidden aria-label="Ticket details">
     <div id="drawer-head">
-      <div><div id="d-title" class="title"></div><div id="d-sub" class="muted"></div></div>
-      <span id="d-actions"></span>
-      <button id="d-cancel" type="button">Cancel run</button>
-      <button id="d-close" type="button" aria-label="Close">✕</button>
-    </div>
-    <div id="tabs" role="tablist" aria-label="Ticket view">
-      <button type="button" role="tab" id="tab-chat" aria-selected="true" aria-controls="chat">Conversation</button>
+      <div class="head-top">
+        <h2 id="d-title"></h2>
+        <span id="d-actions"></span>
+        <button id="d-cancel" class="danger" type="button">Cancel run</button>
+        <button id="d-close" class="icon" type="button" aria-label="Close">✕</button>
+      </div>
+      <div id="d-sub"></div>
+      <div id="tabs" class="segmented" role="tablist" aria-label="Ticket view">
+        <button type="button" role="tab" id="tab-chat" aria-selected="true" aria-controls="chat">Conversation</button>
+      </div>
     </div>
     <div id="chat" role="tabpanel" aria-labelledby="tab-chat">
       <details id="d-diff"><summary>Changes</summary><pre></pre></details>
+      <div id="decision" aria-label="Waiting for you"></div>
       <div id="items" aria-live="polite"></div>
     </div>
     <form id="followup" aria-label="Follow-up">
-      <textarea name="prompt" placeholder="Follow up (resumes the same session)" aria-label="Follow-up message"></textarea>
-      <button type="submit">Send</button>
+      <textarea name="prompt" rows="1" placeholder="Follow up (resumes the same session)" aria-label="Follow-up message"></textarea>
+      <button class="primary" type="submit">Send</button>
     </form>
   </aside>
   <script src="/vendor/marked.js"></script>

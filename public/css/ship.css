@@ -1,5 +1,6 @@
-.item.ship { border-color: var(--good); }
-#d-diff { padding: 8px 16px; border-bottom: 1px solid var(--line); }
-#d-diff pre { max-height: 50vh; overflow: auto; font-size: 12px; margin: 6px 0 0; }
-#d-diff .add { color: var(--good); } #d-diff .del { color: var(--bad); } #d-diff .hunk { color: var(--muted); }
-#d-actions a { white-space: nowrap; }
+.item.ship { box-shadow: var(--shadow), inset 3px 0 0 var(--tone-merged); }
+#d-actions a { white-space: nowrap; font-weight: 500; }
+#d-diff { padding: var(--space-2) var(--space-5); border-bottom: .5px solid var(--separator); }
+#d-diff summary { cursor: pointer; color: var(--label-2); font-size: var(--text-sm); font-weight: 500; }
+#d-diff pre { max-height: 50vh; overflow: auto; font-size: var(--text-sm); margin: var(--space-2) 0 0; padding: var(--space-3); border-radius: var(--r-sm); background: var(--fill); }
+#d-diff .add { color: var(--tone-success); } #d-diff .del { color: var(--tone-danger); } #d-diff .hunk { color: var(--label-2); }

@@ -23,12 +23,21 @@ export async function loadRepos() {
   repos = list;
   renderRepos(localStorage.getItem("repo") ?? selected);
   $("repo-hint").textContent = repos.length ? "" : `No git repositories in ${roots.join(", ") || "REPO_ROOTS"}: add one from GitHub, or set REPO_ROOTS.`;
-  await loadForms();
+  await formsFor();
 }
+
+// The chosen repo's forms; a repo the server refuses (no commit yet…) says why next to the picker, not in an alert.
+const formsFor = () =>
+  loadForms().then(() => $("repo-hint").classList.remove("needs"), (err) => {
+    const repo = $("new").repo.value;
+    $("repo-hint").textContent = err.message.replace(repo, repoName(repo));
+    $("repo-hint").classList.add("needs");
+  });
 
 $("new").repo.onchange = () => {
   localStorage.setItem("repo", $("new").repo.value);
-  loadForms().catch(report);
+  $("repo-hint").textContent = "";
+  formsFor();
 };
 
 $("clone").onclick = async () => {
