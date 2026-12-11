@@ -21,6 +21,7 @@ The lessons in [`docs/lessons/`](docs/lessons/) walk through the code line by li
 | [03d](docs/steps/03d-intent-template.md) | Intent | New tickets start from a form, like a GitHub issue: Feature (the playbook's intent sections) or Bug, in GitHub's issue-form YAML; a repo can commit its own | ✅ |
 | [03e](docs/steps/03e-phase-models.md) | Hand-off | A tier and effort per phase (strong, balanced, fast; one table maps tiers to models): a strong model decides (spec, plan), a cheaper one builds in a new session from the approved documents alone; the last fix round escalates | ✅ |
 | [04](docs/steps/04-review.md) | Review | After the checks pass, a reviewer agent with fresh context checks the diff against the spec and plan and writes `review.md`; blocking findings go back to the build (bounded). Fix runs may not edit tests without asking | ✅ |
+| [04b](docs/steps/04b-repos.md) | Repos | Pick the repository per ticket in the UI: git repos found under `REPO_ROOTS`, or a GitHub repo cloned on request; `TARGET_REPO` is optional | ✅ |
 | 05 | Ship | Diff view, PR via `gh`, worktree cleanup; agents in CI | |
 | 06 | Observe | Cost/time/retries per ticket, a small eval set to compare models and prompts | |
 | 07 | Context | The target repo's CLAUDE.md (loaded without its settings), skills, MCP (tickets from an issue tracker) | |
@@ -34,13 +35,15 @@ Requires Node 24+ and git, on macOS, Linux or Windows (alpha). Checks run in [An
 
 ```bash
 npm install
-TARGET_REPO=/path/to/some/git/repo npm start
+npm start                          # pick a repo in the UI: found under ~/Projects, or added from GitHub
+REPO_ROOTS=~/code,~/work npm start # look somewhere else
 # first start: open the http://localhost:3457/#token=… link it prints (once; your browser keeps it)
 ```
 
 | Env var | Default | Meaning |
 |---|---|---|
-| `TARGET_REPO` | (required) | Git repo the agents work on. Each ticket gets its own branch and worktree; the repo's checkout is never touched. |
+| `REPO_ROOTS` | `~/Projects` | Comma-separated folders searched (3 levels down) for git repos you can pick. Only these, GitHub clones and `TARGET_REPO` can be chosen. Each ticket gets its own branch and worktree; the repo's checkout is never touched. |
+| `TARGET_REPO` | (none) | One more repo to offer, preselected in the form |
 | `DATA_DIR` | `~/.agentic-sdlc-lab` | SQLite database, worktrees, the API token's hash |
 | `PORT` | `3457` | Bound to 127.0.0.1 only |
 | `OPEN_BROWSER` | (off) | `1`: on the first start, open the token link in your default browser |
@@ -72,6 +75,7 @@ src/artifacts.ts    the audit trail committed to each ticket branch (docs/agenti
 src/intent.ts       intent forms (GitHub issue-form YAML): load, check answers, write intent.md
 src/store.ts        SQLite (node:sqlite)
 src/worktree.ts     git worktree per ticket; the diff the reviewer reads
+src/repos.ts        which repos can be picked; cloning from GitHub
 src/guard.ts        localhost-only request check, API token
 public/             board UI (no framework, no build)
 templates/intent/   the built-in intent forms (Feature, Bug)

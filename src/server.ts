@@ -2,7 +2,7 @@ import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { query } from "@anthropic-ai/claude-agent-sdk";
@@ -15,26 +15,41 @@ import { hasApiToken, isAllowedRequest, loadOrCreateTokenHash } from "./guard.ts
 import { EFFORTS, modelSettings, ticketModels, TIERS } from "./models.ts";
 import { openStore, type Ticket } from "./store.ts";
 import { TEST_PATTERNS } from "./permissions.ts";
+import { baseRef, cloneGitHub, fetchClone, listRepos, repoRoots, resolveRepo, type RepoSettings } from "./repos.ts";
 import { assertGitRepo, createWorktree, reviewDiff } from "./worktree.ts";
 
 const PORT = Number(process.env.PORT ?? 3457);
 // Statuses that accept a follow-up message (checks_failed: "here's a hint, try again").
 const FINISHED = ["done", "failed", "interrupted", "cancelled", "checks_failed", "review_failed"];
 
-if (!process.env.TARGET_REPO) {
-  console.error("Set TARGET_REPO to the git repository the agents should work on.");
-  process.exit(1);
+// TARGET_REPO is optional: it's added to the repos you can pick, and the form starts on it.
+let targetRepo: string | null = null;
+if (process.env.TARGET_REPO) {
+  try {
+    targetRepo = fs.realpathSync(process.env.TARGET_REPO);
+    assertGitRepo(targetRepo);
+  } catch (e) {
+    console.error(`TARGET_REPO: ${(e as NodeJS.ErrnoException).code === "ENOENT" ? `there is no folder ${process.env.TARGET_REPO}` : (e as Error).message}`);
+    process.exit(1);
+  }
 }
-const repo = fs.realpathSync(process.env.TARGET_REPO);
 const models = modelSettings(process.env); // TIER_SPEC/PLAN/BUILD, MODEL_STRONG/BALANCED/FAST; a typo stops the server here
-assertGitRepo(repo);
 const dataDir = process.env.DATA_DIR ?? path.join(os.homedir(), ".agentic-sdlc-lab");
+const repos: RepoSettings = { roots: repoRoots(process.env.REPO_ROOTS), clones: path.join(dataDir, "repos"), extra: targetRepo ? [targetRepo] : [] };
 const worktreeRoot = path.join(dataDir, "worktrees");
 fs.mkdirSync(worktreeRoot, { recursive: true });
 const tokenFile = path.join(dataDir, "token-hash");
 const { hash: tokenHash, token: newToken } = loadOrCreateTokenHash(tokenFile);
 
 const store = openStore(path.join(dataDir, "lab.db"));
+// A worktree's .git file points into its repo's .git: the repo is the folder above that.
+store.fillRepos((worktree) => {
+  try {
+    return path.dirname(path.resolve(worktree, execFileSync("git", ["rev-parse", "--git-common-dir"], { cwd: worktree, encoding: "utf8", stdio: "pipe" }).trim()));
+  } catch {
+    return targetRepo; // the worktree is gone: before this step every ticket was TARGET_REPO's
+  }
+});
 const interrupted = store.markInterrupted();
 const events = new EventEmitter();
 const runner = createRunner({
@@ -46,12 +61,11 @@ const runner = createRunner({
   // Fails closed: no sandbox for this OS (or its dependencies missing) and the server doesn't start.
   runCheck: await createCheckRunner({
     dataDir,
-    repo,
     allowedDomains: (process.env.VERIFY_ALLOWED_DOMAINS ?? "").split(",").map((d) => d.trim()).filter(Boolean),
     timeoutMs: Number(process.env.CHECK_TIMEOUT_MIN ?? 15) * 60_000,
   }),
   maxFixRounds: Number(process.env.MAX_FIX_ROUNDS ?? 3),
-  review: { maxRounds: Number(process.env.MAX_REVIEW_ROUNDS ?? 2), diff: (t) => reviewDiff(repo, t.worktree) },
+  review: { maxRounds: Number(process.env.MAX_REVIEW_ROUNDS ?? 2), diff: (t) => reviewDiff(t.repo, t.worktree, baseRef(t.repo, repos)) },
   testPatterns: process.env.TEST_PATTERNS ? process.env.TEST_PATTERNS.split(",").map((p) => new RegExp(p.trim())) : TEST_PATTERNS,
   recordArtifacts: (ticketId, milestone) => recordArtifacts(store, ticketId, milestone),
 });
@@ -97,6 +111,15 @@ function text(value: unknown, field: string, max: number, required = true): stri
   return s;
 }
 
+/** A repo the request names, if the lab may use it (see repos.ts); a 400 saying why otherwise. */
+function repoOr400(input: unknown): string {
+  try {
+    return resolveRepo(input, repos);
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
+}
+
 function ticketOr404(id: string): Ticket {
   const t = store.getTicket(id);
   if (!t) throw new HttpError(404, "No such ticket");
@@ -129,8 +152,18 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
   }
   if (req.method === "GET" && p === "/api/events") return streamEvents(req, res);
   if (req.method === "GET" && p === "/api/models") return send(res, 200, { tiers: TIERS, efforts: EFFORTS, defaults: models.defaults });
-  if (req.method === "GET" && p === "/api/intent-forms") return send(res, 200, loadForms(repo));
-  if (req.method === "GET" && p === "/api/tickets") return send(res, 200, { repo, tickets: store.listTickets() });
+  if (req.method === "GET" && p === "/api/repos") return send(res, 200, { repos: listRepos(repos), selected: targetRepo, roots: repos.roots });
+  if (req.method === "POST" && p === "/api/repos") {
+    const github = text((await readJson(req)).github, "github", 300);
+    try {
+      const dir = await cloneGitHub(github, repos);
+      return send(res, 201, listRepos(repos).find((r) => r.path === dir));
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message);
+    }
+  }
+  if (req.method === "GET" && p === "/api/intent-forms") return send(res, 200, loadForms(repoOr400(url.searchParams.get("repo"))));
+  if (req.method === "GET" && p === "/api/tickets") return send(res, 200, { tickets: store.listTickets() });
   if (req.method === "GET" && (match = m(/^\/api\/tickets\/([\w-]+)$/))) {
     const ticket = ticketOr404(match[1]);
     return send(res, 200, { ticket, items: store.listItems(ticket.id) });
@@ -138,6 +171,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
 
   if (req.method === "POST" && p === "/api/tickets") {
     const body = await readJson(req);
+    const repo = repoOr400(body.repo);
     // A filled-in intent form (checked against the form, written as Markdown), or free text ("Blank", curl).
     let prompt: string;
     let titlePrefix = "";
@@ -161,8 +195,13 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
     }
     const specFirst = body.specFirst !== false; // requirements first unless you untick it (small fixes)
     const id = `t-${Date.now().toString(36)}-${randomUUID().slice(0, 4)}`;
-    const { branch, worktree } = createWorktree(repo, worktreeRoot, id, title);
-    const ticket: Ticket = { id, title, prompt, models: chosen, status: "queued", phase: specFirst ? "spec" : "plan", branch, worktree, sessionId: null, checkCommand: null, costUsd: 0, priorCostUsd: 0, createdAt: Date.now() };
+    try {
+      fetchClone(repo, repos); // a GitHub clone: branch from what's on GitHub now
+    } catch (e) {
+      throw new HttpError(502, `Could not fetch ${repo} from GitHub: ${(e as Error).message}`);
+    }
+    const { branch, worktree } = createWorktree(repo, worktreeRoot, id, title, baseRef(repo, repos));
+    const ticket: Ticket = { id, repo, title, prompt, models: chosen, status: "queued", phase: specFirst ? "spec" : "plan", branch, worktree, sessionId: null, checkCommand: null, costUsd: 0, priorCostUsd: 0, createdAt: Date.now() };
     store.createTicket(ticket);
     runner.addItem(id, { kind: "user", text: prompt, meta: {} });
     runner.record(id, "ticket created");
@@ -238,6 +277,6 @@ server.listen(PORT, "127.0.0.1", () => {
   } else {
     console.log(`Agentic SDLC lab on http://localhost:${PORT} (lost the token? delete ${tokenFile} and restart)`);
   }
-  console.log(`Target repo: ${repo}`);
+  console.log(`Repos: ${listRepos(repos).length} to choose from (in ${repos.roots.join(", ") || "no REPO_ROOTS folder"}, and GitHub clones)`);
   console.log(`Data: ${dataDir}${interrupted ? ` (${interrupted} unfinished ticket(s) marked interrupted)` : ""}`);
 });

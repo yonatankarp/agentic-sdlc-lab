@@ -24,7 +24,7 @@ function fixture() {
   const { branch, worktree } = createWorktree(repo, path.join(root, "wts"), "t-mxir07j1-650a", "Fix add");
   const store = openStore(":memory:");
   const ticket: Ticket = {
-    id: "t-mxir07j1-650a", title: "Fix add", prompt: "add() is wrong.\nFix it, keep it small.", models: MODELS, status: "done", phase: "build",
+    id: "t-mxir07j1-650a", repo, title: "Fix add", prompt: "add() is wrong.\nFix it, keep it small.", models: MODELS, status: "done", phase: "build",
     branch, worktree, sessionId: "s", checkCommand: "node --test", costUsd: 0, priorCostUsd: 0, createdAt: Date.UTC(2026, 11, 11, 9, 30),
   };
   store.createTicket(ticket);
@@ -138,7 +138,7 @@ test("reviewDiff: the ticket's change, committed or not, new files included, the
   assert.match(diff, /-export const add = \(a, b\) => a - b;\n\+export const add = \(a, b\) => a \+ b;/);
   assert.match(diff, /\+\+\+ b\/test\/math\.test\.js\n\+assert\(add\(2, 3\) === 5\);/, "a new file, which git diff alone doesn't show");
   assert.doesNotMatch(diff, /docs\/agentic|other\.js/);
-  assert.match(reviewDiff(repo, worktree, 40), /\[The diff is cut here: \d+ characters in all/);
+  assert.match(reviewDiff(repo, worktree, "HEAD", 40), /\[The diff is cut here: \d+ characters in all/);
 });
 
 test("review.md: each round with its verdict and who reviewed", () => {

@@ -224,7 +224,7 @@ export function createRunner(deps: RunnerDeps) {
     const command = ticket.checkCommand;
     if (!command) return startReview(ticket, reviewRound);
     setStatus(ticket.id, "checking");
-    const r = await runCheck(command, ticket.worktree, signal);
+    const r = await runCheck(command, ticket.worktree, ticket.repo, signal);
     if (signal.aborted) return void setStatus(ticket.id, "cancelled");
     const passed = r.exitCode === 0 && !r.timedOut;
     const meta = { command, passed, exitCode: r.exitCode, timedOut: r.timedOut, durationMs: r.durationMs, fixRound };

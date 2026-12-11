@@ -183,8 +183,8 @@ test("checks get a private HOME and none of your other env vars", sbx, async () 
   fs.mkdirSync(worktree, { recursive: true });
   process.env.LAB_TEST_SECRET = "s3cret";
   try {
-    const runCheck = await createCheckRunner({ dataDir, repo: worktree, allowedDomains: [], timeoutMs: 20_000 });
-    const r = await runCheck(js(worktree, `console.log([process.env.HOME, process.env.LAB_TEST_SECRET ?? "unset", process.env.CI].join("|"))`), worktree, new AbortController().signal);
+    const runCheck = await createCheckRunner({ dataDir, allowedDomains: [], timeoutMs: 20_000 });
+    const r = await runCheck(js(worktree, `console.log([process.env.HOME, process.env.LAB_TEST_SECRET ?? "unset", process.env.CI].join("|"))`), worktree, worktree, new AbortController().signal);
     const [home, secret, ci] = r.output.trim().split("|");
     assert.deepEqual([secret, ci], ["unset", "true"]);
     // Windows gives the check the sandbox account's own HOME and profile folders; elsewhere it's our check home.
@@ -203,8 +203,8 @@ test("the lab's data folder stays unreadable even outside home: lab.db, other ti
   fs.writeFileSync(path.join(dataDir, "worktrees/t-2/other.txt"), "other ticket");
   fs.writeFileSync(path.join(dataDir, "worktrees/t-1/mine.txt"), "mine");
   const mine = path.join(dataDir, "worktrees/t-1");
-  const runCheck = await createCheckRunner({ dataDir, repo, allowedDomains: [], timeoutMs: 20_000 });
-  const run = (code: string) => runCheck(js(mine, code), mine, new AbortController().signal);
+  const runCheck = await createCheckRunner({ dataDir, allowedDomains: [], timeoutMs: 20_000 });
+  const run = (code: string) => runCheck(js(mine, code), mine, repo, new AbortController().signal);
   assert.equal((await run(READ("mine.txt"))).output, "mine");
   const db = await run(READ("../../lab.db"));
   assert.notEqual(db.exitCode, 0);

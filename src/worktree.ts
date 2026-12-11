@@ -8,7 +8,7 @@ export function assertGitRepo(repo: string): void {
   try {
     execFileSync("git", ["rev-parse", "--verify", "HEAD"], { cwd: repo, stdio: "ignore" });
   } catch {
-    throw new Error(`TARGET_REPO must be a git repository with at least one commit: ${repo}`);
+    throw new Error(`Not a git repository with at least one commit: ${repo}`);
   }
 }
 
@@ -30,21 +30,21 @@ export function ticketName(title: string, id: string): string {
 }
 
 /** Creates branch agent/<ticket name> in its own worktree under root, which lives outside the target repo. */
-export function createWorktree(repo: string, root: string, ticketId: string, title: string): { branch: string; worktree: string } {
+export function createWorktree(repo: string, root: string, ticketId: string, title: string, base = "HEAD"): { branch: string; worktree: string } {
   const branch = `agent/${ticketName(title, ticketId)}`;
   const dir = path.join(root, ticketId);
-  execFileSync("git", ["worktree", "add", "-b", branch, dir, "HEAD"], { cwd: repo, stdio: "pipe" });
+  execFileSync("git", ["worktree", "add", "-b", branch, dir, base], { cwd: repo, stdio: "pipe" });
   return { branch, worktree: fs.realpathSync.native(dir) };
 }
 
 /**
- * The ticket's change, for the reviewer: everything in the worktree that differs from where the branch left the
- * repo's current commit (committed or not), plus new files, which `git diff` doesn't list. The audit trail is left
+ * The ticket's change, for the reviewer: everything in the worktree that differs from where the branch left
+ * `base` (the repo's current commit, or a clone's GitHub default branch; committed or not), plus new files, which `git diff` doesn't list. The audit trail is left
  * out: the server wrote it. Cut at `max` characters, with a note saying so.
  */
-export function reviewDiff(repo: string, worktree: string, max = 150_000): string {
+export function reviewDiff(repo: string, worktree: string, baseRef = "HEAD", max = 150_000): string {
   const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  const base = git(worktree, "merge-base", "HEAD", git(repo, "rev-parse", "HEAD").trim()).trim();
+  const base = git(worktree, "merge-base", "HEAD", git(repo, "rev-parse", baseRef).trim()).trim();
   const skip = `:(exclude)${ARTIFACTS_ROOT}`;
   let diff = git(worktree, "diff", base, "--", ".", skip);
   for (const file of git(worktree, "ls-files", "--others", "--exclude-standard", "-z", "--", ".", skip).split("\0").filter(Boolean)) {

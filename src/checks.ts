@@ -13,7 +13,8 @@ export interface CheckResult {
 }
 
 /** Runs a ticket's check command in its worktree. Injected into the runner so tests can fake it. */
-export type RunCheck = (command: string, worktree: string, signal: AbortSignal) => Promise<CheckResult>;
+/** Runs a ticket's check in its worktree. repo: the ticket's repository, whose .git stays read-only. */
+export type RunCheck = (command: string, worktree: string, repo: string, signal: AbortSignal) => Promise<CheckResult>;
 
 export interface SandboxPaths {
   denied: string[]; // unreadable: your home, and the lab's data folder wherever it lives
@@ -193,7 +194,7 @@ export function toolchainDirs(env: NodeJS.ProcessEnv, home: string): string[] {
   return [...dirs];
 }
 
-export async function createCheckRunner(opts: { dataDir: string; repo: string; allowedDomains: string[]; timeoutMs: number }): Promise<RunCheck> {
+export async function createCheckRunner(opts: { dataDir: string; allowedDomains: string[]; timeoutMs: number }): Promise<RunCheck> {
   await startSandbox(opts.allowedDomains);
   const home = realpathOr(os.homedir());
   const dataDir = realpathOr(opts.dataDir);
@@ -216,7 +217,6 @@ export async function createCheckRunner(opts: { dataDir: string; repo: string; a
   const paths = {
     denied: [home, dataDir], // the data folder holds lab.db, the token hash and other tickets' worktrees
     checkHome,
-    gitDir: path.join(opts.repo, ".git"),
     readable: toolchainDirs(process.env, home),
     // This process's own temp folder (on macOS not all of /private/var/folders: other apps' caches live there).
     tmp: [...new Set([realpathOr(os.tmpdir()), ...(fs.existsSync("/tmp") ? [realpathOr("/tmp")] : [])])],
@@ -224,7 +224,8 @@ export async function createCheckRunner(opts: { dataDir: string; repo: string; a
   // On Windows the check starts from the sandbox account's own env: only PATH and the proxy settings come
   // across, not this env. So ours go into the command itself (cmd.exe). HOME stays the account's own profile.
   const ours = process.platform === "win32" ? (["CI", "GRADLE_USER_HOME", "JDK_JAVA_OPTIONS"] as const).map((k) => `set "${k}=${env[k]}" && `).join("") : "";
-  return (command, worktree, signal) => runInSandbox({ ...paths, worktree }, opts.allowedDomains, ours + command, env, opts.timeoutMs, signal);
+  return (command, worktree, repo, signal) =>
+    runInSandbox({ ...paths, worktree, gitDir: path.join(repo, ".git") }, opts.allowedDomains, ours + command, env, opts.timeoutMs, signal);
 }
 
 /** Runs one command under the policy. startSandbox must have run. */
