@@ -23,7 +23,7 @@ The lessons in [`docs/lessons/`](docs/lessons/) walk through the code line by li
 
 ## Run
 
-Requires Node 24+, git and macOS (checks run in its sandbox). The SDK authenticates like Claude Code does: your `claude` login, or `ANTHROPIC_API_KEY`.
+Requires Node 24+ and git, on macOS, Linux or Windows (alpha). Checks run in [Anthropic's sandbox runtime](https://github.com/anthropics/sandbox-runtime), which needs nothing extra on macOS; on Linux `bubblewrap`, `socat` and `ripgrep` (Ubuntu 24.04+ also `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`); on Windows a one-time `npx @anthropic-ai/sandbox-runtime windows-install` as admin. Without them the server says what's missing and doesn't start. The SDK authenticates like Claude Code does: your `claude` login, or `ANTHROPIC_API_KEY`.
 
 ```bash
 npm install
@@ -36,10 +36,10 @@ TARGET_REPO=/path/to/some/git/repo npm start
 | `TARGET_REPO` | (required) | Git repo the agents work on. Each ticket gets its own branch and worktree; the repo's checkout is never touched. |
 | `DATA_DIR` | `~/.agentic-sdlc-lab` | SQLite database, worktrees, the API token's hash |
 | `PORT` | `3457` | Bound to 127.0.0.1 only |
-| `OPEN_BROWSER` | (off) | `1`: on the first start, open the token link in your default browser (macOS `open`) |
+| `OPEN_BROWSER` | (off) | `1`: on the first start, open the token link in your default browser |
 | `MAX_TURNS` | `30` | Per run (planning, each revision and the build are separate runs) |
 | `MAX_BUDGET_USD` | `1` | Per run; the SDK stops the agent past this |
-| `VERIFY_NETWORK` | (off) | `1`: checks may reach the internet, e.g. to download dependencies. Loopback is always allowed |
+| `VERIFY_ALLOWED_DOMAINS` | (none) | Comma-separated hosts checks may reach (e.g. `registry.npmjs.org,repo.maven.apache.org`); none means no network. See the step 03 doc for Gradle's list |
 | `CHECK_TIMEOUT_MIN` | `15` | Per check run |
 | `MAX_FIX_ROUNDS` | `3` | Fix runs after failing checks, before the ticket waits for you |
 
@@ -55,7 +55,7 @@ src/server.ts       HTTP API + SSE, wiring
 src/agent.ts        runs a ticket through the SDK, permission requests, plan review, message → item mapping
 src/phases.ts       the process: plan (read-only) → approval → build, tools and prompts per phase
 src/permissions.ts  what runs without asking
-src/checks.ts       runs the agreed checks in a macOS sandbox
+src/checks.ts       runs the agreed checks in the sandbox (macOS, Linux, Windows)
 src/store.ts        SQLite (node:sqlite)
 src/worktree.ts     git worktree per ticket
 src/guard.ts        localhost-only request check, API token

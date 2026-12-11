@@ -39,10 +39,11 @@ const runner = createRunner({
   query,
   maxTurns: Number(process.env.MAX_TURNS ?? 30),
   maxBudgetUsd: Number(process.env.MAX_BUDGET_USD ?? 1),
-  runCheck: createCheckRunner({
+  // Fails closed: no sandbox for this OS (or its dependencies missing) and the server doesn't start.
+  runCheck: await createCheckRunner({
     dataDir,
     repo,
-    network: process.env.VERIFY_NETWORK === "1",
+    allowedDomains: (process.env.VERIFY_ALLOWED_DOMAINS ?? "").split(",").map((d) => d.trim()).filter(Boolean),
     timeoutMs: Number(process.env.CHECK_TIMEOUT_MIN ?? 15) * 60_000,
   }),
   maxFixRounds: Number(process.env.MAX_FIX_ROUNDS ?? 3),
@@ -192,9 +193,11 @@ server.listen(PORT, "127.0.0.1", () => {
     const link = `http://localhost:${PORT}/#token=${newToken}`;
     console.log(`Agentic SDLC lab: open this link once, your browser keeps the token:`);
     console.log(`  ${link}`);
-    // execFile passes the link as one argument, no shell: nothing in it is parsed as shell syntax.
-    // shortcut: `open` is macOS only; use xdg-open on Linux if this ever runs there.
-    if (process.env.OPEN_BROWSER === "1") execFile("open", [link], (err) => err && console.error(`Could not open the browser: ${err.message}`));
+    // execFile passes the link as one argument, no shell (on macOS and Linux): nothing in it is parsed as shell syntax.
+    // Each OS's own "open with the default app". On Windows, start is a cmd builtin ("" is the window title);
+    // cmd re-parses its arguments, which is safe here: the link is localhost plus a base64url token.
+    const [opener, ...args] = ({ darwin: ["open"], win32: ["cmd", "/c", "start", '""'] } as Record<string, string[]>)[process.platform] ?? ["xdg-open"];
+    if (process.env.OPEN_BROWSER === "1") execFile(opener, [...args, link], (err) => err && console.error(`Could not open the browser: ${err.message}`));
   } else {
     console.log(`Agentic SDLC lab on http://localhost:${PORT} (lost the token? delete ${tokenFile} and restart)`);
   }

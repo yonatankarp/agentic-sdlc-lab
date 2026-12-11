@@ -24,6 +24,9 @@ export const PLAN_SCHEMA = {
   additionalProperties: false,
 };
 
+/** What the check sandbox runs commands with on this OS. */
+const CHECK_SHELL = process.platform === "win32" ? "cmd.exe" : "bash";
+
 export function planPrompt(task: string): string {
   return `You are in the PLANNING phase. You can read the code but not change it, and a human reviews your plan before any code is written.
 
@@ -43,7 +46,7 @@ How we will know it works: tests to add or run, commands, what to look at.
 ## Risks and open questions
 Anything the reviewer should decide or watch out for. Write "None" if there are none.
 
-\`checkCommand\` is one shell command, run from the repository root, that proves the work: this repo's own tests, lint or build, including tests your plan adds. Find it in the build files, README or CI config; the repo may use any language or build tool. After the build, the server runs it automatically, in a sandbox that can't reach the internet, with an empty private HOME: it can't install or download anything that isn't already there. Use an empty string if there is nothing meaningful to run, and say so in the plan. Don't write one-off inline scripts as the check.
+\`checkCommand\` is one ${CHECK_SHELL} command, run from the repository root, that proves the work: this repo's own tests, lint or build, including tests your plan adds. Find it in the build files, README or CI config; the repo may use any language or build tool. After the build, the server runs it automatically, in a sandbox that reaches only the internet hosts the user allowed (often none), with an empty private HOME: assume it can't install or download anything that isn't already there. Use an empty string if there is nothing meaningful to run, and say so in the plan. Don't write one-off inline scripts as the check.
 
 If the task is ambiguous, ask with AskUserQuestion before planning. Keep the plan short and concrete.
 

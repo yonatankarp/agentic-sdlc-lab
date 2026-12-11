@@ -1,0 +1,48 @@
+# The lab claims to run on macOS, Linux and Windows. This is where that claim is checked:
+# type-check and the whole test suite, including the real check sandbox, on each.
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    # The sandbox runtime's Windows support is alpha: a red Windows run is reported, but doesn't fail the PR.
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24 # the minimum package.json allows
+          cache: npm
+      - run: npm ci
+      - run: npx tsc
+
+      # What the check sandbox needs on each OS (the README lists the same).
+      - name: Sandbox dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap socat ripgrep
+          # Ubuntu 24.04+ restricts the unprivileged user namespaces bubblewrap needs.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Sandbox install (Windows, once per machine)
+        if: runner.os == 'Windows'
+        run: npx @anthropic-ai/sandbox-runtime windows-install --skip-profile-grant
+
+      # Git identity for the tests that make real commits.
+      - run: |
+          git config --global user.name ci
+          git config --global user.email ci@example.invalid
+      - run: npm test
