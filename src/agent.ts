@@ -25,6 +25,8 @@ export interface RunnerDeps {
   runCheck: RunCheck;
   /** After this many rounds of "checks failed, agent fixes", the ticket stops and waits for you. */
   maxFixRounds: number;
+  /** Writes and commits the ticket's audit artifacts (see artifacts.ts). */
+  recordArtifacts: (ticketId: string, milestone: string) => void;
 }
 
 interface Job {
@@ -49,7 +51,9 @@ export type Runner = ReturnType<typeof createRunner>;
  * Runs one ticket at a time (shortcut: serial queue, a later step adds a concurrency limit).
  * Emits "ticket" (Ticket), "item" (Item) and "delta" ({ticketId, kind, text}) on `events`.
  */
-export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, runCheck, maxFixRounds }: RunnerDeps) {
+const RECORDED = ["done", "failed", "cancelled", "checks_failed"];
+
+export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, runCheck, maxFixRounds, recordArtifacts }: RunnerDeps) {
   const queue: Job[] = [];
   const pending = new Map<string, Pending>();
   let active: { ticketId: string; abort: AbortController } | null = null;
@@ -61,6 +65,15 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
     store.saveItem(item);
     events.emit("item", item);
     return item;
+  }
+
+  /** The audit trail must never take a ticket down: a failure to record becomes a visible error card. */
+  function record(ticketId: string, milestone: string): void {
+    try {
+      recordArtifacts(ticketId, milestone);
+    } catch (err) {
+      addItem(ticketId, { kind: "error", text: `Could not record the audit artifacts: ${err instanceof Error ? err.message : err}`, meta: {} });
+    }
   }
 
   function enqueue(ticketId: string, prompt: string, resume: boolean, fixRound = 0): void {
@@ -154,6 +167,8 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
         addItem(ticket.id, { kind: "error", text: failure, meta: {} });
         setStatus(ticket.id, "failed");
       }
+      const status = store.getTicket(ticket.id)!.status;
+      if (RECORDED.includes(status)) record(ticket.id, status.replace("_", " "));
       pump();
     }
   }
@@ -230,6 +245,7 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
     if (approve) {
       store.updateTicket(ticketId, { phase: "build", checkCommand });
       addItem(ticketId, { kind: "user", text: feedback ? `Approved the plan.\n\n${feedback}` : "Approved the plan.", meta: {} });
+      record(ticketId, "plan approved");
       enqueue(ticketId, buildPrompt(feedback, checkCommand), true);
     } else {
       addItem(ticketId, { kind: "user", text: feedback, meta: {} });
@@ -249,6 +265,7 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
     if (status === "plan_review" || status === "checks_failed") {
       if (status === "plan_review") setPlanState(ticketId, "cancelled");
       setStatus(ticketId, "cancelled");
+      record(ticketId, "cancelled");
       return true;
     }
     if (active?.ticketId === ticketId) {
@@ -259,10 +276,11 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
     if (i < 0) return false;
     queue.splice(i, 1);
     setStatus(ticketId, "cancelled");
+    record(ticketId, "cancelled");
     return true;
   }
 
-  return { enqueue, answer, reviewPlan, cancel, addItem };
+  return { enqueue, answer, reviewPlan, cancel, addItem, record };
 }
 
 /** Completed content blocks become stored items. Partial deltas are not stored (see toDelta). */

@@ -56,3 +56,12 @@ test("decide: anything under .git asks, because it controls what git runs", () =
   assert.equal(decide("Write", { file_path: ".GIT/config" }, wt), "ask", "case-insensitive file systems");
   assert.equal(decide("Write", { file_path: "src/.gitignore" }, wt), "allow");
 });
+
+test("decide: the agent can read the audit artifacts but writing them asks", () => {
+  assert.equal(decide("Read", { file_path: "docs/agentic/2026-12-11-t-1/plan.md" }, wt), "allow");
+  assert.equal(decide("Write", { file_path: "docs/agentic/2026-12-11-t-1/plan.md" }, wt), "ask");
+  assert.equal(decide("Edit", { file_path: path.join(wt, "docs/agentic/x.md") }, wt), "ask");
+  assert.equal(decide("Write", { file_path: "docs/AGENTIC/x.md" }, wt), "ask", "case-insensitive file system");
+  assert.equal(decide("Write", { file_path: "docs/agentic" }, wt), "ask");
+  assert.equal(decide("Write", { file_path: "docs/agentic-notes/x.md" }, wt), "allow", "a similar name is not the folder");
+});

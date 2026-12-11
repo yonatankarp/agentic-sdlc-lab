@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createRunner, type Answer } from "./agent.ts";
+import { recordArtifacts } from "./artifacts.ts";
 import { createCheckRunner } from "./checks.ts";
 import { planPrompt } from "./phases.ts";
 import { hasApiToken, isAllowedRequest, loadOrCreateTokenHash } from "./guard.ts";
@@ -47,6 +48,7 @@ const runner = createRunner({
     timeoutMs: Number(process.env.CHECK_TIMEOUT_MIN ?? 15) * 60_000,
   }),
   maxFixRounds: Number(process.env.MAX_FIX_ROUNDS ?? 3),
+  recordArtifacts: (ticketId, milestone) => recordArtifacts(store, ticketId, milestone),
 });
 
 const PUBLIC = path.join(import.meta.dirname, "..", "public");
@@ -133,10 +135,11 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
     const title = text(body.title, "title", 200, false) || prompt.split("\n")[0].slice(0, 80);
     const model = typeof body.model === "string" && MODELS.includes(body.model) ? body.model : "sonnet";
     const id = `t-${Date.now().toString(36)}-${randomUUID().slice(0, 4)}`;
-    const { branch, worktree } = createWorktree(repo, worktreeRoot, id);
+    const { branch, worktree } = createWorktree(repo, worktreeRoot, id, title);
     const ticket: Ticket = { id, title, prompt, model, status: "queued", phase: "plan", branch, worktree, sessionId: null, checkCommand: null, costUsd: 0, createdAt: Date.now() };
     store.createTicket(ticket);
     runner.addItem(id, { kind: "user", text: prompt, meta: {} });
+    runner.record(id, "ticket created");
     runner.enqueue(id, planPrompt(prompt), false);
     return send(res, 201, store.getTicket(id));
   }

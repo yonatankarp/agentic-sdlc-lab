@@ -29,7 +29,9 @@ function setup(
     checkCalls.push({ command, worktree });
     return checks[Math.min(checkCalls.length, checks.length) - 1] ?? PASS;
   };
-  const runner = createRunner({ store, events, query, maxTurns: 5, maxBudgetUsd: 0.1, runCheck: runCheck ?? fakeCheck, maxFixRounds });
+  const recorded: string[] = [];
+  const recordArtifacts = (_id: string, milestone: string) => void recorded.push(milestone);
+  const runner = createRunner({ store, events, query, maxTurns: 5, maxBudgetUsd: 0.1, runCheck: runCheck ?? fakeCheck, maxFixRounds, recordArtifacts });
   const ticket: Ticket = {
     id: "t-1", title: "t", prompt: "p", model: "haiku", status: "queued", phase, branch: "agent/t-1",
     worktree: "/tmp/wt-t-1", sessionId: null, checkCommand, costUsd: 0, createdAt: 0,
@@ -40,7 +42,7 @@ function setup(
   const statusIs = (s: Status) =>
     new Promise<void>((resolve) => events.on("ticket", (t: Ticket) => t.status === s && resolve()));
   const nextRequest = () => new Promise<Item>((resolve) => events.on("item", (i: Item) => i.kind === "request" && i.meta.state === "pending" && resolve(i)));
-  return { store, events, runner, calls, prompts, checkCalls, deltas, statusIs, nextRequest };
+  return { store, events, runner, calls, prompts, checkCalls, recorded, deltas, statusIs, nextRequest };
 }
 
 const msg = (m: unknown) => m as SDKMessage;
@@ -220,7 +222,7 @@ test("requesting changes re-runs planning with the feedback, still read-only", a
   const events = new EventEmitter();
   const calls: Options[] = [];
   const runner = createRunner({
-    store, events, maxTurns: 5, maxBudgetUsd: 0.1, runCheck: async () => PASS, maxFixRounds: 3,
+    store, events, maxTurns: 5, maxBudgetUsd: 0.1, runCheck: async () => PASS, maxFixRounds: 3, recordArtifacts: () => {},
     query: ({ prompt, options }) => {
       seen.push(prompt);
       calls.push(options);
@@ -396,4 +398,38 @@ test("cancelling while checks run stops them and cancels the ticket", async () =
   assert.ok(runner.cancel("t-1"));
   await cancelled;
   assert.ok(!store.listItems("t-1").some((i) => i.kind === "check"), "a killed check is not a result");
+});
+
+test("artifacts are recorded when the plan is approved and when the ticket stops, not on every run", async () => {
+  let runs = 0;
+  const { runner, recorded, statusIs } = setup(async function* () {
+    runs++;
+    yield runs === 1 ? planResult("npm test") : result(0.01);
+  }, "plan", { checks: [FAIL, PASS] });
+  const review = statusIs("plan_review");
+  runner.enqueue("t-1", "plan it", false);
+  await review;
+  assert.deepEqual(recorded, [], "a plan waiting for review is not recorded yet");
+  const done = statusIs("done");
+  runner.reviewPlan("t-1", true, "");
+  await done;
+  await new Promise((r) => setImmediate(r)); // recorded right after the status changes
+  assert.deepEqual(recorded, ["plan approved", "done"], "the fix round in between ends queued, not recorded");
+});
+
+test("a failure to record shows as an error card and doesn't stop the ticket", async () => {
+  const store = openStore(":memory:");
+  const events = new EventEmitter();
+  const runner = createRunner({
+    store, events, maxTurns: 5, maxBudgetUsd: 0.1, runCheck: async () => PASS, maxFixRounds: 3,
+    recordArtifacts: () => { throw new Error("disk full"); },
+    query: () => (async function* () { yield result(0.01); })(),
+  });
+  store.createTicket({ id: "t-1", title: "t", prompt: "p", model: "haiku", status: "queued", phase: "build", branch: "b", worktree: "/tmp/w", sessionId: null, checkCommand: "", costUsd: 0, createdAt: 0 });
+  const done = new Promise<void>((r) => events.on("ticket", (t: Ticket) => t.status === "done" && r()));
+  runner.enqueue("t-1", "go", true);
+  await done;
+  await new Promise((r) => setImmediate(r));
+  assert.equal(store.getTicket("t-1")!.status, "done");
+  assert.match(store.listItems("t-1").find((i) => i.kind === "error")!.text, /audit artifacts: disk full/);
 });

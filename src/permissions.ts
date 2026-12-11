@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { ARTIFACTS_ROOT } from "./artifacts.ts";
 
 /** The only tools the agent is offered at all (the SDK `tools` option). Anything else does not exist for it. */
 export const TOOLS = ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "AskUserQuestion"];
@@ -31,6 +32,9 @@ export function decide(tool: string, input: Record<string, unknown>, worktree: s
   if (p === undefined && (tool === "Glob" || tool === "Grep")) return "allow"; // defaults to cwd, the worktree
   if (typeof p !== "string") return "ask";
   const rel = relativeInside(p, worktree);
+  // The audit trail is written by the server, not the agent (lowercase: see below).
+  const audit = ARTIFACTS_ROOT.toLowerCase() + path.sep;
+  if ((tool === "Edit" || tool === "Write") && rel !== null && (rel.toLowerCase() + path.sep).startsWith(audit)) return "ask";
   // git reads its config (hooks, fsmonitor, pager...) through `.git`: whoever writes there can make `git status` run anything.
   // Lowercase because macOS file systems are case-insensitive: `.GIT/config` is the same file.
   return rel !== null && !rel.split(path.sep).some((s) => s.toLowerCase() === ".git") ? "allow" : "ask";
