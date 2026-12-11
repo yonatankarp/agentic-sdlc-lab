@@ -30,7 +30,8 @@ The lessons in [`docs/lessons/`](docs/lessons/) walk through the code line by li
 | [06e](docs/steps/06e-design.md) | Design pass | Apple-HIG styling; status pills and progress on cards; the decision pinned in the drawer; design tokens | ✅ |
 | [06f](docs/steps/06f-features.md) | Features plug in | No behaviour change: the core never names a feature; phases, statuses, permission rules, columns and hooks come from `src/features/*` | ✅ |
 | 06b | Evals | A small eval set to compare models and prompts | |
-| 07 | Context | The target repo's CLAUDE.md (loaded without its settings), skills, MCP (tickets from an issue tracker) | |
+| [07](docs/steps/07-context.md) | Context | Every session gets the repo's CLAUDE.md (with its @imports) and its skills, read at the commit the ticket started from, without the repo's settings; a skill can't grant tools that skip your approval | ✅ |
+| 07b | Issue tracker | Tickets from GitHub issues | |
 | 08 | Scale | 2–3 tickets at once; the agent's Bash runs in the step 03 sandbox instead of asking each time | |
 
 The roadmap follows Anthropic's [AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook) where it fits a single-user tool: intent → spec → plan → build → verify → review → ship, each stage leaving a committed artifact the next one reads. Production monitoring is out of scope.
@@ -76,8 +77,8 @@ src/server.ts       the composition root: settings, and the list of features in 
 src/core/           runs tickets and knows no feature: runner (queue, SDK session, cost, requests, cancel), the
                     feature contract, the core's statuses, store, models, permissions, web routes
 src/features/       one folder per feature, each with its phases, statuses, routes, columns and hooks:
-                    gates (spec, plan), checks (sandbox), review, artifacts (audit trail), ship, debug,
-                    tickets (create, repos, intent forms)
+                    context (the repo's CLAUDE.md and skills), gates (spec, plan), checks (sandbox), review,
+                    artifacts (audit trail), ship, debug, tickets (create, repos, intent forms)
                     (the core names no feature; a feature names only the core and itself: test/core/architecture.test.ts)
 public/js/, css/    the board UI, split the same way into core/ and features/ (ES modules, no framework, no build;
                     marked and DOMPurify served from node_modules)

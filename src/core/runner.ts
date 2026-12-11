@@ -161,6 +161,10 @@ export function createLab(deps: LabDeps) {
       hook("runStart", r);
       const decided = (id: string, how: string) => (res: PermissionResult) => (hook("decision", r, id, res.behavior === "allow" ? how : `${how}: denied`), res);
 
+      // What features add to this session: none (the usual case without CLAUDE.md or skills) leaves the options as they were.
+      const adds = features.flatMap((f) => { try { return f.session?.(r) ?? []; } catch (err) { console.error(`Feature ${f.name}: session:`, err); return []; } });
+      const instructions = adds.map((a) => a.instructions).filter(Boolean).join("\n\n");
+      const skills = adds.flatMap((a) => a.skills ?? []);
       const messages = query({
         prompt: job.prompt,
         options: {
@@ -168,7 +172,9 @@ export function createLab(deps: LabDeps) {
           model: model.model,
           effort: model.effort,
           resume: fresh ? undefined : ticket.sessionId!,
-          tools: phase.tools,
+          tools: [...new Set([...phase.tools, ...adds.flatMap((a) => a.tools ?? [])])],
+          ...(instructions && { systemPrompt: instructions }),
+          ...(skills.length && { skills, plugins: adds.flatMap((a) => a.plugins ?? []) }),
           permissionMode: "default",
           // No user/project settings: their allow-rules would be checked before canUseTool and skip our gate.
           settingSources: [],

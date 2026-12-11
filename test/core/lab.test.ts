@@ -98,3 +98,33 @@ test("a phase no installed feature runs fails its ticket (never a build with wri
   assert.equal(tools.length, 1, "only the build ran");
   assert.equal(store.listItems("t-2").at(-1)!.meta.model, "sonnet", "no model on the ticket: today's default");
 });
+
+test("session additions: features' instructions, skills and tools reach the SDK; none leaves the options as they were", async () => {
+  const runOnce = async (features: FeatureFactory[]) => {
+    const store = openStore(":memory:");
+    const events = new EventEmitter();
+    const seen: Record<string, unknown>[] = [];
+    const query: QueryFn = ({ options }) => (seen.push(options as Record<string, unknown>), once({ prompt: "", options }));
+    const lab = createLab({ store, events, query, maxTurns: 1, maxBudgetUsd: 1, features });
+    store.createTicket(ticket("t-1"));
+    const done = settledAs(events, "done");
+    lab.enqueue("t-1", "p");
+    await done;
+    return seen[0];
+  };
+  const plain = await runOnce([]);
+  assert.equal(plain.systemPrompt, undefined, "no system prompt: the SDK's empty one, as before");
+  assert.equal(plain.skills, undefined);
+  assert.equal(plain.plugins, undefined);
+  assert.deepEqual(plain.settingSources, [], "never the repo's settings");
+
+  const a: FeatureFactory = () => ({ name: "a", session: () => ({ instructions: "Use tabs." }) });
+  const b: FeatureFactory = () => ({ name: "b", session: () => ({ instructions: "Say hi.", skills: ["repo:x"], plugins: [{ type: "local", path: "/p" }], tools: ["Skill", "Read"] }) });
+  const broken: FeatureFactory = () => ({ name: "broken", session: () => { throw new Error("boom"); } });
+  const added = await runOnce([a, broken, b]);
+  assert.equal(added.systemPrompt, "Use tabs.\n\nSay hi.", "in feature order; a failing feature is left out, not fatal");
+  assert.deepEqual(added.skills, ["repo:x"]);
+  assert.deepEqual(added.plugins, [{ type: "local", path: "/p" }]);
+  assert.ok(Array.isArray(added.tools) && (added.tools as string[]).includes("Skill") && (added.tools as string[]).filter((t) => t === "Read").length === 1);
+  assert.deepEqual(added.settingSources, []);
+});

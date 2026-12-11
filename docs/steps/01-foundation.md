@@ -65,7 +65,7 @@ Even read-only shell commands and reads outside the worktree reach the gate.
 - **Concurrency.** Runs are serial. A shortcut, upgraded in a later step with a configurable limit.
 - **Markdown rendering.** Needs a sanitizer to be safe. Not worth it yet.
 - **Diff, merge, PR, worktree cleanup.** Step 05 (Ship).
-- **CLAUDE.md and project settings.** Loading them means loading their permission rules too. Revisited in step 07 (Context).
+- **CLAUDE.md and project settings.** Loading them means loading their permission rules too. Revisited in [step 07](07-context.md): the server reads CLAUDE.md and the skills itself.
 - **Auth.** Single user, localhost only.
 
 ## Try it

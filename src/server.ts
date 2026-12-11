@@ -18,6 +18,7 @@ import { checks } from "./features/checks/index.ts";
 import { createCheckRunner } from "./features/checks/sandbox.ts";
 import { TEST_PATTERNS } from "./features/checks/tests.ts";
 import { debug } from "./features/debug/index.ts";
+import { context } from "./features/context/index.ts";
 import { gates } from "./features/gates/index.ts";
 import { review } from "./features/review/index.ts";
 import { shipping } from "./features/ship/index.ts";
@@ -26,7 +27,7 @@ import { tickets } from "./features/tickets/index.ts";
 import { repoPicker } from "./features/tickets/repo-routes.ts";
 import { baseRef, listRepos, repoRoots, type RepoSettings } from "./features/tickets/repos.ts";
 import { hasApiToken, isAllowedRequest, loadOrCreateTokenHash } from "./core/web/guard.ts";
-import { assertGitRepo, reviewDiff } from "./core/worktree.ts";
+import { assertGitRepo, baseCommit, reviewDiff } from "./core/worktree.ts";
 
 /** The composition root: settings from the environment, the parts wired together, the features' routes, listen. */
 const PORT = Number(process.env.PORT ?? 3457);
@@ -72,6 +73,8 @@ const lab = createLab({
   maxBudgetUsd: Number(process.env.MAX_BUDGET_USD ?? 1),
   env: process.env, // TIER_<PHASE>, MODEL_STRONG/BALANCED/FAST; a typo stops the server here
   features: [
+    // The repo's CLAUDE.md and skills, read at the commit the ticket started from.
+    context({ baseOf: (t) => baseCommit(t.repo, t.worktree, baseRef(t.repo, repos)), dir: path.join(dataDir, "context") }),
     gates(),
     checks({
       // Fails closed: no sandbox for this OS (or its dependencies missing) and the server doesn't start.
