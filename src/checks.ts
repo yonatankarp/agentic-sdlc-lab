@@ -55,6 +55,7 @@ export function sandboxPolicy(p: SandboxPaths): Partial<SandboxRuntimeConfig> {
 }
 
 let started: string | null = null; // the network allowlist the runtime was started with
+let exitsOnSignal = false;
 
 /**
  * Starts the sandbox runtime once per process (it runs the network proxies). Fails closed: on an OS it
@@ -92,6 +93,13 @@ export async function startSandbox(allowedDomains: string[]): Promise<void> {
     throw new Error(`The check sandbox can't start:\n- ${errors.join("\n- ")}\n${INSTALL_HINT}`);
   }
   started = key;
+  if (!exitsOnSignal) {
+    // The runtime cleans up on SIGINT/SIGTERM, and any handler replaces Node's default exit: Ctrl+C would
+    // stop the proxies and leave the server running. So exit once its cleanup is done.
+    exitsOnSignal = true;
+    for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const)
+      process.once(signal, () => void SandboxManager.reset().finally(() => process.exit(code)));
+  }
 }
 
 const INSTALL_HINT =

@@ -1,9 +1,11 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
 import { createCheckRunner, runSandboxed, sandboxPolicy, startSandbox, toolchainDirs, type SandboxPaths } from "../src/checks.ts";
 
@@ -171,4 +173,23 @@ test("toolchainDirs: the top folder in home of each PATH entry, never home itsel
   const java = path.join(home, ".sdkman/candidates/java/current");
   const PATH = [path.join(java, "bin"), path.resolve("/opt/homebrew/bin"), home, "relative/bin", path.join(home, ".nvm/versions/node/v26/bin")].join(path.delimiter);
   assert.deepEqual(toolchainDirs({ PATH, JAVA_HOME: java }, home).sort(), [path.join(home, ".nvm"), path.join(home, ".sdkman")]);
+});
+
+test("Ctrl+C and kill still stop a process that started the sandbox", { skip: sbx.skip || (process.platform === "win32" && "no POSIX signals on Windows") }, async () => {
+  // The runtime's own signal handler cleans up but doesn't exit; the server would keep running.
+  const checks = pathToFileURL(path.resolve(import.meta.dirname, "../src/checks.ts")).href;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", `import { startSandbox } from ${JSON.stringify(checks)};
+await startSandbox([]); console.log("ready"); setInterval(() => {}, 1000);`], { stdio: ["ignore", "pipe", "inherit"] });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      child.stdout.on("data", (d) => String(d).includes("ready") && resolve());
+      child.once("exit", (code) => reject(new Error(`exited early: ${code}`)));
+    });
+    const exited = new Promise<number | null>((resolve) => child.once("exit", (code) => resolve(code)));
+    child.kill("SIGTERM");
+    const code = await Promise.race([exited, new Promise<string>((r) => setTimeout(() => r("still running after 10 s"), 10_000))]);
+    assert.equal(code, 143);
+  } finally {
+    child.kill("SIGKILL");
+  }
 });
