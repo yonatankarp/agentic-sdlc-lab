@@ -3,8 +3,11 @@ import type { EventEmitter } from "node:events";
 import type { Options, PermissionResult, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { RunCheck } from "./checks.ts";
 import { decide } from "./permissions.ts";
-import { buildPrompt, fixPrompt, PHASE_TOOLS, PLAN_SCHEMA, revisePrompt, type PlanOutput } from "./phases.ts";
-import type { Item, ItemKind, Status, Store, Ticket } from "./store.ts";
+import {
+  buildPrompt, fixPrompt, PHASE_TOOLS, PLAN_SCHEMA, planFromSpecPrompt, revisePrompt, SPEC_SCHEMA,
+  type PlanOutput, type SpecOutput,
+} from "./phases.ts";
+import type { Item, ItemKind, Phase, Status, Store, Ticket } from "./store.ts";
 
 /** Same shape as the SDK's query(), so tests can pass a fake. */
 export type QueryFn = (args: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
@@ -52,6 +55,7 @@ export type Runner = ReturnType<typeof createRunner>;
  * Emits "ticket" (Ticket), "item" (Item) and "delta" ({ticketId, kind, text}) on `events`.
  */
 const RECORDED = ["done", "failed", "cancelled", "checks_failed"];
+const OUTPUT_SCHEMA: Partial<Record<Phase, Record<string, unknown>>> = { spec: SPEC_SCHEMA, plan: PLAN_SCHEMA };
 
 export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, runCheck, maxFixRounds, recordArtifacts }: RunnerDeps) {
   const queue: Job[] = [];
@@ -111,8 +115,8 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
           // connectors (mail, drive...): more tools to approve by mistake, and ~60k extra tokens of context.
           strictMcpConfig: true,
           mcpServers: {},
-          // Planning ends in structured output: the plan and the command that will prove the work.
-          outputFormat: ticket.phase === "plan" ? { type: "json_schema", schema: PLAN_SCHEMA } : undefined,
+          // Spec and plan runs end in structured output: the document (and, for the plan, the check command).
+          outputFormat: OUTPUT_SCHEMA[ticket.phase] && { type: "json_schema", schema: OUTPUT_SCHEMA[ticket.phase]! },
           canUseTool: (tool, input, { signal }) =>
             decide(tool, input, ticket.worktree) === "allow"
               ? Promise.resolve({ behavior: "allow" })
@@ -131,13 +135,20 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
         }
         const delta = toDelta(msg);
         if (delta) events.emit("delta", { ticketId: ticket.id, ...delta });
-        const planReady = msg.type === "result" && msg.subtype === "success" && ticket.phase === "plan";
-        for (const item of toItems(msg)) if (!(planReady && item.kind === "result")) addItem(ticket.id, item);
+        // A spec or plan run that succeeds ends in a document for review, not in "Completed."
+        const docReady = msg.type === "result" && msg.subtype === "success" && ticket.phase !== "build";
+        for (const item of toItems(msg)) if (!(docReady && item.kind === "result")) addItem(ticket.id, item);
         if (msg.type === "result") {
           gotResult = true;
           // total_cost_usd already includes earlier turns of a resumed session, so assign rather than add.
           store.updateTicket(ticket.id, { costUsd: msg.total_cost_usd });
-          if (planReady) {
+          if (docReady && ticket.phase === "spec") {
+            // The run ends at the spec; approving starts a new run in the same session, which plans.
+            const out = (msg.structured_output ?? {}) as Partial<SpecOutput>;
+            const text = (typeof out.spec === "string" ? out.spec : msg.result).trim() || "(The agent returned no spec text.)";
+            addItem(ticket.id, { kind: "spec", text, meta: { state: "pending", costUsd: msg.total_cost_usd, turns: msg.num_turns } });
+            setStatus(ticket.id, "spec_review");
+          } else if (docReady) {
             // The run ends at the plan; approving starts a new run that resumes this session.
             const out = (msg.structured_output ?? {}) as Partial<PlanOutput>;
             const text = (typeof out.plan === "string" ? out.plan : msg.result).trim() || "(The agent returned no plan text.)";
@@ -233,37 +244,47 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
   }
 
   /**
-   * The human's verdict on a plan: approve (optionally with a note, and the check command as they edited it)
-   * or send it back with feedback. No checkCommand (an old tab, curl): the one the plan proposed; "" turns checks off.
+   * Your verdict on the spec or the plan: approve (optionally with a note) or send it back with feedback.
+   * Spec approved → the same session plans. Plan approved → it builds, with the check command as you
+   * edited it; none sent (an old tab, curl) means the one the plan proposed, and "" turns checks off.
    */
-  function reviewPlan(ticketId: string, approve: boolean, feedback: string, edited?: string): boolean {
-    const ticket = store.getTicket(ticketId);
-    if (ticket?.status !== "plan_review") return false;
-    const proposed = store.listItems(ticketId).findLast((i) => i.kind === "plan")?.meta.checkCommand;
-    const checkCommand = edited ?? (typeof proposed === "string" ? proposed : "");
-    setPlanState(ticketId, approve ? "approved" : "changes_requested", feedback, approve ? { checkCommand } : {});
-    if (approve) {
+  function review(kind: "spec" | "plan", ticketId: string, approve: boolean, feedback: string, edited?: string): boolean {
+    if (store.getTicket(ticketId)?.status !== `${kind}_review`) return false;
+    if (!approve) {
+      setDocState(ticketId, kind, "changes_requested", feedback);
+      addItem(ticketId, { kind: "user", text: feedback, meta: {} });
+      enqueue(ticketId, revisePrompt(kind, feedback), true);
+      return true;
+    }
+    const approved = feedback ? `Approved the ${kind}.\n\n${feedback}` : `Approved the ${kind}.`;
+    if (kind === "spec") {
+      setDocState(ticketId, "spec", "approved", feedback);
+      store.updateTicket(ticketId, { phase: "plan" });
+      addItem(ticketId, { kind: "user", text: approved, meta: {} });
+      record(ticketId, "spec approved");
+      enqueue(ticketId, planFromSpecPrompt(feedback), true);
+    } else {
+      const proposed = store.listItems(ticketId).findLast((i) => i.kind === "plan")?.meta.checkCommand;
+      const checkCommand = edited ?? (typeof proposed === "string" ? proposed : "");
+      setDocState(ticketId, "plan", "approved", feedback, { checkCommand });
       store.updateTicket(ticketId, { phase: "build", checkCommand });
-      addItem(ticketId, { kind: "user", text: feedback ? `Approved the plan.\n\n${feedback}` : "Approved the plan.", meta: {} });
+      addItem(ticketId, { kind: "user", text: approved, meta: {} });
       record(ticketId, "plan approved");
       enqueue(ticketId, buildPrompt(feedback, checkCommand), true);
-    } else {
-      addItem(ticketId, { kind: "user", text: feedback, meta: {} });
-      enqueue(ticketId, revisePrompt(feedback), true);
     }
     return true;
   }
 
-  function setPlanState(ticketId: string, state: string, feedback = "", extra: Record<string, unknown> = {}): void {
-    const plan = store.listItems(ticketId).findLast((i) => i.kind === "plan");
-    if (plan) addItem(ticketId, { ...plan, meta: { ...plan.meta, ...extra, state, feedback } }, plan.id);
+  function setDocState(ticketId: string, kind: "spec" | "plan", state: string, feedback = "", extra: Record<string, unknown> = {}): void {
+    const doc = store.listItems(ticketId).findLast((i) => i.kind === kind);
+    if (doc) addItem(ticketId, { ...doc, meta: { ...doc.meta, ...extra, state, feedback } }, doc.id);
   }
 
   function cancel(ticketId: string): boolean {
     const status = store.getTicket(ticketId)?.status;
     // Resting states: nothing runs, so there's nothing to abort.
-    if (status === "plan_review" || status === "checks_failed") {
-      if (status === "plan_review") setPlanState(ticketId, "cancelled");
+    if (status === "spec_review" || status === "plan_review" || status === "checks_failed") {
+      if (status !== "checks_failed") setDocState(ticketId, status === "spec_review" ? "spec" : "plan", "cancelled");
       setStatus(ticketId, "cancelled");
       record(ticketId, "cancelled");
       return true;
@@ -280,7 +301,10 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
     return true;
   }
 
-  return { enqueue, answer, reviewPlan, cancel, addItem, record };
+  const reviewSpec = (ticketId: string, approve: boolean, feedback: string) => review("spec", ticketId, approve, feedback);
+  const reviewPlan = (ticketId: string, approve: boolean, feedback: string, edited?: string) =>
+    review("plan", ticketId, approve, feedback, edited);
+  return { enqueue, answer, reviewSpec, reviewPlan, cancel, addItem, record };
 }
 
 /** Completed content blocks become stored items. Partial deltas are not stored (see toDelta). */

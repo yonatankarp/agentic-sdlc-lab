@@ -1,11 +1,14 @@
 import { DatabaseSync } from "node:sqlite";
 
 export type Status =
-  | "queued" | "running" | "needs_input" | "plan_review" | "checking" | "checks_failed"
+  | "queued" | "running" | "needs_input" | "spec_review" | "plan_review" | "checking" | "checks_failed"
   | "done" | "failed" | "interrupted" | "cancelled";
-export type ItemKind = "user" | "assistant" | "thinking" | "tool" | "request" | "plan" | "check" | "result" | "error";
-/** plan: read-only, ends in a plan for review. build: may change code, ends in done. */
-export type Phase = "plan" | "build";
+export type ItemKind = "user" | "assistant" | "thinking" | "tool" | "request" | "spec" | "plan" | "check" | "result" | "error";
+/**
+ * spec: read-only, ends in requirements (what and why) for review. plan: read-only, ends in an
+ * implementation plan (how) for review. build: may change code, ends in done (after checks).
+ */
+export type Phase = "spec" | "plan" | "build";
 
 export interface Ticket {
   id: string;
@@ -156,7 +159,7 @@ export function openStore(file: string) {
 
     /**
      * After a restart nothing is running any more: mark unfinished tickets and their open requests as stale.
-     * plan_review and checks_failed are resting states (nothing runs while they wait for you), so they stay.
+     * spec_review, plan_review and checks_failed are resting states (nothing runs while they wait for you), so they stay.
      */
     markInterrupted(): number {
       db.exec(`UPDATE items SET meta = json_set(meta, '$.state', 'expired')

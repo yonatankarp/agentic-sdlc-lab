@@ -35,6 +35,7 @@ const read = (dir: string, f: string) => fs.readFileSync(path.join(dir, f), "utf
 
 test("intent, plan, verification and approvals are rendered from the database and committed", () => {
   const { worktree, store, add, dir } = fixture();
+  add("spec", "## Requirements\nR1: add() adds.", { state: "approved", feedback: "" });
   add("plan", "## Goal\nFirst try.", { state: "changes_requested", feedback: "Also add a test.", checkCommand: "node --test" });
   add("plan", "## Goal\nFix add, with a test.", { state: "approved", feedback: "Keep it small.", checkCommand: "node --test" });
   add("request", "Bash: npm install", { tool: "Bash", input: { command: "npm install" }, state: "denied" });
@@ -52,6 +53,10 @@ test("intent, plan, verification and approvals are rendered from the database an
   assert.match(plan, /\| Versions \| 2 \|/);
   assert.match(plan, /Keep it small\./);
   assert.match(plan, /Version 1: changes requested[\s\S]*Feedback: Also add a test\.[\s\S]*First try\./);
+  const spec = read(dir, "spec.md");
+  assert.match(spec, /^# Spec: Fix add/);
+  assert.match(spec, /\| State \| approved \|[\s\S]*## Spec\n\n## Requirements\nR1: add\(\) adds\./);
+  assert.doesNotMatch(spec, /Checks/, "checks belong to the plan");
   const ver = read(dir, "verification.md");
   assert.match(ver, /\| 1 \| .* \| build \| failed \| 1 \| 1\.5s \|/);
   assert.match(ver, /\| 2 \| .* \| after fix 1 \| passed \| 0 \| 1\.2s \|/);
