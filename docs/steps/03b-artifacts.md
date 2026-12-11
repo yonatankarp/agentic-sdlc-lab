@@ -54,7 +54,7 @@ The server now runs `git commit` in a worktree the agent controls, outside any s
 - A repo can set `core.hooksPath` to a folder in the working tree. That's how husky works, and the agent can edit that folder.
 - `--no-verify` skips `pre-commit` and `commit-msg`, but **`post-commit` still runs**.
 
-So every git call the server makes passes `-c core.hooksPath=/dev/null`, which disables all hooks, plus `core.fsmonitor=false` (step 01's lesson 2 attack) and `commit.gpgsign=false` (no signing prompt). The test plants `pre-commit`, `commit-msg` and `post-commit` hooks in a husky-style folder and checks that none ran.
+So the server's commits point `core.hooksPath` at a folder that doesn't exist, `.git/lab-no-hooks`, which disables all hooks. It sits inside the repo's `.git`, where the agent's writes ask you and checks can't write, so nobody can create it. The usual `/dev/null` is Unix only: on Windows it names a folder a regular user can create. Every git call also passes `core.fsmonitor=false` (step 01's lesson 2 attack) and `commit.gpgsign=false` (no signing prompt). The test plants `pre-commit`, `commit-msg` and `post-commit` hooks in a husky-style folder and checks that none ran.
 
 ## Tried for real
 

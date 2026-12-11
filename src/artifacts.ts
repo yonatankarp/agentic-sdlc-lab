@@ -103,7 +103,6 @@ export function renderApprovals(t: Ticket, items: Item[]): string | null {
 // The server's own commits: hooks off (a worktree can set core.hooksPath to files the agent wrote, and
 // post-commit hooks run even with --no-verify), no fsmonitor, no signing prompt. Its own identity, not yours.
 const GIT = [
-  "-c", "core.hooksPath=/dev/null",
   "-c", "core.fsmonitor=false",
   "-c", "commit.gpgsign=false",
   "-c", "user.name=agentic-sdlc-lab",
@@ -129,7 +128,11 @@ export function recordArtifacts(store: Store, ticketId: string, milestone: strin
   };
   for (const [name, text] of Object.entries(files)) if (text !== null) fs.writeFileSync(path.join(dir, name), text);
 
-  const git = (...args: string[]) => execFileSync("git", [...GIT, ...args], { cwd: t.worktree, encoding: "utf8", stdio: "pipe" });
+  const run = (args: string[]) => execFileSync("git", [...GIT, ...args], { cwd: t.worktree, encoding: "utf8", stdio: "pipe" });
+  // Hooks off on every OS: point git at a hooks folder that doesn't exist, inside the repo's .git, where
+  // neither the agent (asks) nor a check (sandbox) can create it. /dev/null would be C:\dev\null on Windows.
+  const noHooks = path.resolve(t.worktree, run(["rev-parse", "--git-common-dir"]).trim(), "lab-no-hooks");
+  const git = (...args: string[]) => run(["-c", `core.hooksPath=${noHooks}`, ...args]);
   git("add", "--", rel);
   if (!git("status", "--porcelain", "--", rel).trim()) return false;
   // With paths, commit takes only those: whatever else the agent changed or staged stays as it is.
