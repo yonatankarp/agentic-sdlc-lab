@@ -15,7 +15,7 @@ The lessons in [`docs/lessons/`](docs/lessons/) walk through the code line by li
 | [01](docs/steps/01-foundation.md) | Implement | One agent runs safely: worktree isolation, permission gate, streaming, persistence, crash recovery | ✅ |
 | [02](docs/steps/02-plan-gate.md) | Plan | Agent drafts a plan read-only, a human approves it before any code is written | ✅ |
 | [02b](docs/steps/02b-api-token.md) | Harden | The API needs a token, so an agent's `curl localhost` can't drive the board | ✅ |
-| 03 | Verify | Tests/lint run automatically; the agent iterates until green (bounded) | |
+| [03](docs/steps/03-verify.md) | Verify | The planner proposes a check command you approve; the server runs it in a sandbox after each build, and the agent fixes failures (bounded) | ✅ |
 | 04 | Review | A separate reviewer agent with fresh context; findings go back to Implement | |
 | 05 | Ship | Diff view, PR via `gh`, worktree cleanup; agents in CI | |
 | 06 | Observe | Cost/time/retries per ticket, a small eval set to compare models and prompts | |
@@ -23,7 +23,7 @@ The lessons in [`docs/lessons/`](docs/lessons/) walk through the code line by li
 
 ## Run
 
-Requires Node 24+ and git. The SDK authenticates like Claude Code does: your `claude` login, or `ANTHROPIC_API_KEY`.
+Requires Node 24+, git and macOS (checks run in its sandbox). The SDK authenticates like Claude Code does: your `claude` login, or `ANTHROPIC_API_KEY`.
 
 ```bash
 npm install
@@ -39,6 +39,9 @@ TARGET_REPO=/path/to/some/git/repo npm start
 | `OPEN_BROWSER` | (off) | `1`: on the first start, open the token link in your default browser (macOS `open`) |
 | `MAX_TURNS` | `30` | Per run (planning, each revision and the build are separate runs) |
 | `MAX_BUDGET_USD` | `1` | Per run; the SDK stops the agent past this |
+| `VERIFY_NETWORK` | (off) | `1`: checks may reach the internet, e.g. to download dependencies. Loopback is always allowed |
+| `CHECK_TIMEOUT_MIN` | `15` | Per check run |
+| `MAX_FIX_ROUNDS` | `3` | Fix runs after failing checks, before the ticket waits for you |
 
 ```bash
 npm test       # unit tests (fake agent, no tokens spent)
@@ -52,6 +55,7 @@ src/server.ts       HTTP API + SSE, wiring
 src/agent.ts        runs a ticket through the SDK, permission requests, plan review, message → item mapping
 src/phases.ts       the process: plan (read-only) → approval → build, tools and prompts per phase
 src/permissions.ts  what runs without asking
+src/checks.ts       runs the agreed checks in a macOS sandbox
 src/store.ts        SQLite (node:sqlite)
 src/worktree.ts     git worktree per ticket
 src/guard.ts        localhost-only request check, API token

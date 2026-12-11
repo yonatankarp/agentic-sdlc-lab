@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createRunner, type Answer } from "./agent.ts";
+import { createCheckRunner } from "./checks.ts";
 import { planPrompt } from "./phases.ts";
 import { hasApiToken, isAllowedRequest, loadOrCreateTokenHash } from "./guard.ts";
 import { openStore, type Ticket } from "./store.ts";
@@ -14,7 +15,8 @@ import { assertGitRepo, createWorktree } from "./worktree.ts";
 
 const PORT = Number(process.env.PORT ?? 3457);
 const MODELS = ["haiku", "sonnet", "opus"];
-const FINISHED = ["done", "failed", "interrupted", "cancelled"];
+// Statuses that accept a follow-up message (checks_failed: "here's a hint, try again").
+const FINISHED = ["done", "failed", "interrupted", "cancelled", "checks_failed"];
 
 if (!process.env.TARGET_REPO) {
   console.error("Set TARGET_REPO to the git repository the agents should work on.");
@@ -37,6 +39,13 @@ const runner = createRunner({
   query,
   maxTurns: Number(process.env.MAX_TURNS ?? 30),
   maxBudgetUsd: Number(process.env.MAX_BUDGET_USD ?? 1),
+  runCheck: createCheckRunner({
+    dataDir,
+    repo,
+    network: process.env.VERIFY_NETWORK === "1",
+    timeoutMs: Number(process.env.CHECK_TIMEOUT_MIN ?? 15) * 60_000,
+  }),
+  maxFixRounds: Number(process.env.MAX_FIX_ROUNDS ?? 3),
 });
 
 const PUBLIC = path.join(import.meta.dirname, "..", "public");
@@ -124,7 +133,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
     const model = typeof body.model === "string" && MODELS.includes(body.model) ? body.model : "sonnet";
     const id = `t-${Date.now().toString(36)}-${randomUUID().slice(0, 4)}`;
     const { branch, worktree } = createWorktree(repo, worktreeRoot, id);
-    const ticket: Ticket = { id, title, prompt, model, status: "queued", phase: "plan", branch, worktree, sessionId: null, costUsd: 0, createdAt: Date.now() };
+    const ticket: Ticket = { id, title, prompt, model, status: "queued", phase: "plan", branch, worktree, sessionId: null, checkCommand: null, costUsd: 0, createdAt: Date.now() };
     store.createTicket(ticket);
     runner.addItem(id, { kind: "user", text: prompt, meta: {} });
     runner.enqueue(id, planPrompt(prompt), false);
@@ -143,7 +152,8 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
     const body = await readJson(req);
     const approve = body.approve === true;
     const feedback = text(body.feedback, "feedback", 20_000, !approve); // sending a plan back needs a reason
-    if (!runner.reviewPlan(ticket.id, approve, feedback)) throw new HttpError(409, "The ticket has no plan waiting for review");
+    const checkCommand = text(body.checkCommand, "checkCommand", 2_000, false); // as you edited it; "" = no checks
+    if (!runner.reviewPlan(ticket.id, approve, feedback, checkCommand)) throw new HttpError(409, "The ticket has no plan waiting for review");
     return send(res, 202, { ok: true });
   }
   if (req.method === "POST" && (match = m(/^\/api\/tickets\/([\w-]+)\/cancel$/))) {

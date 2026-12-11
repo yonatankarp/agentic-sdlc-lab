@@ -3,12 +3,13 @@
 
 const COLUMNS = [
   ["Queued", ["queued"]],
-  ["Running", ["running"]],
-  ["Needs you", ["needs_input", "plan_review"]],
+  ["Running", ["running", "checking"]],
+  ["Needs you", ["needs_input", "plan_review", "checks_failed"]],
   ["Done", ["done"]],
   ["Stopped", ["failed", "interrupted", "cancelled"]],
 ];
-const FINISHED = ["done", "failed", "interrupted", "cancelled"];
+const CLOSED = ["done", "failed", "interrupted", "cancelled"];
+const FINISHED = [...CLOSED, "checks_failed"]; // nothing running: a follow-up message can start a new run
 
 const tickets = new Map();
 let selectedId = null;
@@ -45,7 +46,7 @@ async function api(method, url, body) {
 
 const report = (err) => alert(err.message);
 const money = (n) => `$${(n || 0).toFixed(2)}`;
-const needsYou = (t) => t.status === "needs_input" || t.status === "plan_review";
+const needsYou = (t) => COLUMNS[2][1].includes(t.status);
 
 // ---- board ----
 
@@ -97,7 +98,7 @@ function renderHead() {
   if (!t) return;
   $("d-title").textContent = t.title;
   $("d-sub").textContent = `${t.phase} · ${t.status} · ${t.model} · ${t.branch} · ${money(t.costUsd)}`;
-  $("d-cancel").hidden = FINISHED.includes(t.status);
+  $("d-cancel").hidden = CLOSED.includes(t.status);
   const finished = FINISHED.includes(t.status);
   for (const c of $("followup").elements) c.disabled = !finished;
 }
@@ -118,6 +119,7 @@ function renderItem(it) {
   }
   if (it.kind === "request") return renderRequest(it);
   if (it.kind === "plan") return renderPlan(it);
+  if (it.kind === "check") return renderCheck(it);
   const suffix = it.kind === "result" || it.kind === "error" ? `\n\n${money(it.meta.costUsd)} · ${it.meta.turns ?? "?"} turns` : "";
   return el("div", { className: `item ${it.kind}` }, it.text + suffix);
 }
@@ -126,15 +128,40 @@ function renderPlan(it) {
   const { state, feedback } = it.meta;
   const box = el("div", { className: "item plan" }, el("strong", {}, "Plan"), ` (${state.replace("_", " ")})\n\n`, it.text);
   if (feedback) box.append(`\n\nReviewer: ${feedback}`);
-  if (state !== "pending" || tickets.get(it.ticketId)?.status !== "plan_review") return box;
+  const command = it.meta.checkCommand ?? "";
+  if (state !== "pending" || tickets.get(it.ticketId)?.status !== "plan_review") {
+    box.append("\n\n", el("strong", {}, "Checks: "), command ? el("code", {}, command) : "none");
+    return box;
+  }
+  // The agent proposed it; you approve it, as is or edited. It runs without asking, in the sandbox.
+  const cmd = el("input", { className: "cmd", value: command, placeholder: "No checks", ariaLabel: "Check command" });
   const note = el("textarea", { placeholder: "Feedback (required to request changes, optional note when approving)", ariaLabel: "Plan feedback" });
   const approve = el("button", { className: "primary", type: "button" }, "Approve and build");
   const revise = el("button", { type: "button" }, "Request changes");
-  const send = (approve) => api("POST", `/api/tickets/${it.ticketId}/plan`, { approve, feedback: note.value }).catch(report);
+  const send = (approve) =>
+    api("POST", `/api/tickets/${it.ticketId}/plan`, { approve, feedback: note.value, checkCommand: cmd.value }).catch(report);
   approve.onclick = () => send(true);
   revise.onclick = () => send(false);
-  box.append(note, el("div", { className: "actions" }, approve, revise));
+  box.append(
+    el("label", { className: "cmd-label" }, el("strong", {}, "Checks"), " run after every build, sandboxed (empty: none)", cmd),
+    note,
+    el("div", { className: "actions" }, approve, revise),
+  );
   return box;
+}
+
+function renderCheck(it) {
+  const { command, passed, exitCode, timedOut, durationMs, fixRound } = it.meta;
+  const verdict = passed ? "Checks passed" : timedOut ? "Checks timed out" : `Checks failed (exit ${exitCode ?? "?"})`;
+  const after = fixRound ? ` · after fix ${fixRound}` : "";
+  return el(
+    "div",
+    { className: `item check ${passed ? "pass" : "fail"}` },
+    el("strong", {}, verdict),
+    ` · ${(durationMs / 1000).toFixed(1)}s${after}\n`,
+    el("code", {}, command),
+    el("details", { open: !passed }, el("summary", {}, "output"), el("pre", {}, it.text || "(no output)")),
+  );
 }
 
 function renderRequest(it) {
