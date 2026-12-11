@@ -44,7 +44,7 @@ jobs:
           bwrap --unshare-pid --unshare-user --cap-drop ALL --ro-bind / / --proc /proc true
       - name: Sandbox install (Windows, once per machine)
         if: runner.os == 'Windows'
-        run: npx @anthropic-ai/sandbox-runtime windows-install --skip-profile-grant
+        run: npx @anthropic-ai/sandbox-runtime windows-install --allow-loopback --skip-profile-grant
 
       # Git identity for the tests that make real commits.
       - run: |

@@ -95,7 +95,7 @@ const INSTALL_HINT =
   ({
     linux: "On Debian/Ubuntu: sudo apt-get install bubblewrap socat ripgrep (Ubuntu 24.04 also: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; 26.04 failed in our CI even with it)",
     // Without the profile grant: our policy denies your home anyway, and the grant would make it readable.
-    win32: "On Windows, once per machine (one admin prompt): npx @anthropic-ai/sandbox-runtime windows-install --skip-profile-grant",
+    win32: "On Windows, once per machine (one admin prompt): npx @anthropic-ai/sandbox-runtime windows-install --allow-loopback --skip-profile-grant",
   } as Record<string, string>)[process.platform] ?? "";
 
 /** The top folder in your home of each PATH entry (and JAVA_HOME): ~/.sdkman/candidates/java/current/bin → ~/.sdkman. */

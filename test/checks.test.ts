@@ -58,7 +58,10 @@ test("reads: worktree and toolchains yes, the rest of home no", sbx, async () =>
   assert.notEqual(secret.exitCode, 0);
   assert.doesNotMatch(secret.output, /s3cret/);
   if (darwin) assert.match(secret.output, /Operation not permitted/);
-  assert.notEqual((await run(`ls ${p.home}`)).exitCode, 0, "listing home is a read too");
+  // Listing is a read too. macOS refuses it; Linux mounts an empty folder over it. Either way nothing shows.
+  const ls = await run(`ls ${p.home}`);
+  assert.doesNotMatch(ls.output, /secret\.txt/, "listing home is a read too");
+  if (darwin) assert.notEqual(ls.exitCode, 0);
 });
 
 test("writes: worktree and check home yes, elsewhere no", sbx, async () => {

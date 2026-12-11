@@ -47,7 +47,7 @@ If the agent ran the tests itself, through Bash, you'd approve every run and rel
 |---|---|---|
 | macOS | Seatbelt (`sandbox-exec`) | nothing |
 | Linux | bubblewrap, plus its own network namespace | `bubblewrap`, `socat`, `ripgrep`; on Ubuntu 24.04 `sysctl kernel.apparmor_restrict_unprivileged_userns=0`. Ubuntu 26.04 failed in CI even with it (bubblewrap's nested namespace got no capabilities); not yet diagnosed |
-| Windows (alpha) | a dedicated local account, a firewall egress fence, a write-restricted token | `npx @anthropic-ai/sandbox-runtime windows-install --skip-profile-grant`, once, as admin. Without the flag the install makes your whole profile readable to sandboxed commands; our policy denies your home, so we skip it |
+| Windows (alpha) | a dedicated local account, a firewall egress fence, a write-restricted token | `npx @anthropic-ai/sandbox-runtime windows-install --allow-loopback --skip-profile-grant`, once, as admin. `--allow-loopback` because checks get loopback (Gradle). Without `--skip-profile-grant` the install makes your whole profile readable to sandboxed commands; our policy denies your home, so we skip it |
 
 **It fails closed.** If the OS isn't supported, a dependency is missing, or a trial `exit 0` fails inside the sandbox, the server refuses to start and prints the install line. Checks never run unsandboxed. The trial run exists because CI on Ubuntu 26.04 passed the runtime's dependency check and then failed every command: without it the server would start, and every ticket would spend its paid fix rounds on a sandbox setup error.
 
@@ -120,7 +120,7 @@ A scratch repo with a failing test, haiku, about $0.011 for three tickets:
 
 ## What it doesn't do
 
-- **Hide what exists in your home.** The hand-written profile blocked only reading contents, so a check could still `stat` a path. Not re-measured on the runtime.
+- **Hide what exists in your home, on macOS.** Seatbelt blocks reading contents and listing, but a check can still `stat` a path there and learn that a file exists. Linux mounts an empty folder over a denied one, so there nothing shows.
 - **Keep localhost private.** Loopback is open, because Gradle needs it. So agent-written test code can reach any service on localhost that doesn't ask for credentials: a dev database, another dev server. The lab's own API is safe: it needs the token.
 - **Protect writes if your data folder is in a temp folder.** Reads are protected wherever it lives (trap 11), but temp folders are writable, so with `DATA_DIR` there a check could change the database or other worktrees. The default, `~/.agentic-sdlc-lab`, is protected.
 - **Catch an agent that weakens the tests.** Told "the checks fail", an agent may change the test rather than the code. The fix prompt says to fix the cause and to explain any change to a check, but nothing enforces it. That's what the reviewer in step 04 is for.
