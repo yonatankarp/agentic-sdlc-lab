@@ -43,7 +43,7 @@ function setup(
   const recordArtifacts = (_id: string, milestone: string) => void recorded.push(milestone);
   const runner = createRunner({ store, events, query, maxTurns: 5, maxBudgetUsd: 0.1, runCheck: runCheck ?? fakeCheck, maxFixRounds, recordArtifacts, review, testPatterns: TEST_PATTERNS });
   const ticket: Ticket = {
-    id: "t-1", title: "t", prompt: "p", models: MODELS, status: "queued", phase, branch: "agent/t-1",
+    id: "t-1", repo: "/tmp/repo", title: "t", prompt: "p", models: MODELS, status: "queued", phase, branch: "agent/t-1",
     worktree, sessionId: null, checkCommand, costUsd: 0, priorCostUsd: 0, createdAt: 0,
   };
   store.createTicket(ticket);
@@ -164,7 +164,7 @@ test("resume passes the stored session id", async () => {
 
 test("restart marks unfinished tickets and open requests as interrupted", () => {
   const store = openStore(":memory:");
-  const base = { title: "t", prompt: "p", models: MODELS, phase: "build" as const, branch: "b", worktree: "w", sessionId: null, checkCommand: null, costUsd: 0, priorCostUsd: 0, createdAt: 0 };
+  const base = { repo: "/tmp/repo", title: "t", prompt: "p", models: MODELS, phase: "build" as const, branch: "b", worktree: "w", sessionId: null, checkCommand: null, costUsd: 0, priorCostUsd: 0, createdAt: 0 };
   store.createTicket({ ...base, id: "a", status: "needs_input" });
   store.createTicket({ ...base, id: "b", status: "done" });
   store.createTicket({ ...base, id: "c", status: "plan_review", phase: "plan" });
@@ -247,7 +247,7 @@ test("requesting changes re-runs planning with the feedback, still read-only", a
       })();
     },
   });
-  store.createTicket({ id: "t-1", title: "t", prompt: "p", models: MODELS, status: "queued", phase: "plan", branch: "b", worktree: "/tmp/w", sessionId: null, checkCommand: null, costUsd: 0, priorCostUsd: 0, createdAt: 0 });
+  store.createTicket({ id: "t-1", repo: "/tmp/repo", title: "t", prompt: "p", models: MODELS, status: "queued", phase: "plan", branch: "b", worktree: "/tmp/w", sessionId: null, checkCommand: null, costUsd: 0, priorCostUsd: 0, createdAt: 0 });
   const reviews = () => new Promise<void>((r) => events.once("ticket", function on(t: Ticket) { t.status === "plan_review" ? r() : events.once("ticket", on); }));
   let wait = reviews();
   runner.enqueue("t-1", "plan it", false);
@@ -410,7 +410,7 @@ test("a timed-out check counts as failed", async () => {
 test("cancelling while checks run stops them and cancels the ticket", async () => {
   let started!: () => void;
   const running = new Promise<void>((r) => (started = r));
-  const slowCheck: RunCheck = (_c, _w, signal) =>
+  const slowCheck: RunCheck = (_c, _w, _r, signal) =>
     new Promise((resolve) => {
       started();
       signal.addEventListener("abort", () => resolve({ ...FAIL, exitCode: null }));
@@ -452,7 +452,7 @@ test("a failure to record shows as an error card and doesn't stop the ticket", a
     recordArtifacts: () => { throw new Error("disk full"); },
     query: () => (async function* () { yield result(0.01); })(),
   });
-  store.createTicket({ id: "t-1", title: "t", prompt: "p", models: MODELS, status: "queued", phase: "build", branch: "b", worktree: "/tmp/w", sessionId: null, checkCommand: "", costUsd: 0, priorCostUsd: 0, createdAt: 0 });
+  store.createTicket({ id: "t-1", repo: "/tmp/repo", title: "t", prompt: "p", models: MODELS, status: "queued", phase: "build", branch: "b", worktree: "/tmp/w", sessionId: null, checkCommand: "", costUsd: 0, priorCostUsd: 0, createdAt: 0 });
   const done = new Promise<void>((r) => events.on("ticket", (t: Ticket) => t.status === "done" && r()));
   runner.enqueue("t-1", "go", true);
   await done;

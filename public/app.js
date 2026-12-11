@@ -53,7 +53,8 @@ const needsYou = (t) => COLUMNS[2][1].includes(t.status);
 function renderBoard() {
   const board = $("board");
   board.replaceChildren();
-  const sorted = [...tickets.values()].sort((a, b) => b.createdAt - a.createdAt);
+  const only = $("repo-filter").value; // "": every repo
+  const sorted = [...tickets.values()].filter((t) => !only || t.repo === only).sort((a, b) => b.createdAt - a.createdAt);
   for (const [name, statuses] of COLUMNS) {
     const col = el("section", { className: "column" }, el("h2", {}, name));
     for (const t of sorted.filter((t) => statuses.includes(t.status))) {
@@ -61,7 +62,7 @@ function renderBoard() {
         "div",
         { className: `card${t.id === selectedId ? " selected" : ""}`, tabIndex: 0, role: "button" },
         el("div", { className: "title" }, t.title),
-        el("div", { className: `sub${needsYou(t) ? " needs" : ""}` }, `${t.models[t.phase].tier} · ${t.phase} · ${t.status} · ${money(t.costUsd)}`),
+        el("div", { className: `sub${needsYou(t) ? " needs" : ""}` }, `${repoName(t.repo)} · ${t.models[t.phase].tier} · ${t.phase} · ${t.status} · ${money(t.costUsd)}`),
       );
       card.onclick = () => select(t.id);
       card.onkeydown = (e) => e.key === "Enter" && select(t.id);
@@ -73,7 +74,6 @@ function renderBoard() {
 
 async function loadTickets() {
   const data = await api("GET", "/api/tickets");
-  $("repo").textContent = data.repo;
   tickets.clear();
   for (const t of data.tickets) tickets.set(t.id, t);
   renderBoard();
@@ -97,7 +97,7 @@ function renderHead() {
   const t = tickets.get(selectedId);
   if (!t) return;
   $("d-title").textContent = t.title;
-  $("d-sub").textContent = `${t.phase} · ${t.status} · ${t.models[t.phase].tier} (${t.models[t.phase].model}) · ${t.branch} · ${money(t.costUsd)}`;
+  $("d-sub").textContent = `${t.repo} · ${t.phase} · ${t.status} · ${t.models[t.phase].tier} (${t.models[t.phase].model}) · ${t.branch} · ${money(t.costUsd)}`;
   $("d-cancel").hidden = CLOSED.includes(t.status);
   const finished = FINISHED.includes(t.status);
   for (const c of $("followup").elements) c.disabled = !finished;
@@ -344,8 +344,9 @@ $("new").onsubmit = async (e) => {
   try {
     // Not loaded yet (no selects): send none, the server uses its defaults.
     const models = f.elements["tier-build"] && Object.fromEntries(PHASES.map((p) => [p, { tier: f.elements[`tier-${p}`].value, effort: f.elements[`effort-${p}`].value }]));
-    const t = await api("POST", "/api/tickets", { title: f.title.value, models, specFirst: f.specFirst.checked, ...intent });
+    const t = await api("POST", "/api/tickets", { repo: f.repo.value, title: f.title.value, models, specFirst: f.specFirst.checked, ...intent });
     f.reset();
+    f.repo.value = localStorage.getItem("repo") ?? ""; // the next ticket likely goes to the same repo
     renderFields(); // back to the form's own defaults
     tickets.set(t.id, t);
     await select(t.id);
@@ -386,18 +387,71 @@ function renderModels({ tiers, efforts, defaults }) {
   $("models").querySelector("summary").textContent = `Models: ${PHASES.map((p) => `${p} ${defaults[p].tier}`).join(", ")}`;
 }
 
+// ---- repositories: found in REPO_ROOTS on the server, or cloned from GitHub; each ticket names its own ----
+
+let repos = [];
+const repoName = (p) => repos.find((r) => r.path === p)?.name ?? p.split(/[\\/]/).pop();
+
+function renderRepos(selected) {
+  const f = $("new");
+  const opt = (r) => el("option", { value: r.path, title: r.path }, r.source === "github" ? `${r.name} (GitHub)` : r.name);
+  f.repo.replaceChildren(el("option", { value: "", disabled: true }, repos.length ? "Choose a repository" : "No repositories yet"), ...repos.map(opt));
+  f.repo.value = repos.some((r) => r.path === selected) ? selected : "";
+  const filter = $("repo-filter");
+  const shown = filter.value;
+  filter.replaceChildren(el("option", { value: "" }, "All repositories"), ...repos.map(opt));
+  filter.value = shown;
+}
+
+async function loadRepos() {
+  const { repos: list, selected, roots } = await api("GET", "/api/repos");
+  repos = list;
+  renderRepos(localStorage.getItem("repo") ?? selected);
+  $("repo-hint").textContent = repos.length ? "" : `No git repositories in ${roots.join(", ") || "REPO_ROOTS"}: add one from GitHub, or set REPO_ROOTS.`;
+  await loadForms();
+}
+
+// A repo can bring its own intent forms (docs/agentic/templates), so they follow the chosen repo.
+async function loadForms() {
+  const repo = $("new").repo.value;
+  if (!repo) return;
+  const { forms: list, errors } = await api("GET", `/api/intent-forms?repo=${encodeURIComponent(repo)}`);
+  forms = list;
+  if (!forms.some((f) => f.id === formId)) formId = (forms.find((f) => f.id === "feature") ?? forms[0])?.id ?? null;
+  renderPicker();
+  renderFields();
+  $("form-errors").hidden = !errors.length;
+  $("form-errors").textContent = errors.length ? `Some intent forms couldn't be read: ${errors.join("; ")}` : "";
+}
+
+$("new").repo.onchange = () => {
+  localStorage.setItem("repo", $("new").repo.value);
+  loadForms().catch(report);
+};
+
+$("clone").onclick = async () => {
+  const input = $("new").github;
+  const button = $("clone");
+  button.disabled = true;
+  button.textContent = "Cloning…";
+  try {
+    const repo = await api("POST", "/api/repos", { github: input.value });
+    input.value = "";
+    localStorage.setItem("repo", repo.path);
+    await loadRepos();
+  } catch (err) {
+    report(err);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Add from GitHub";
+  }
+};
+
+$("repo-filter").onchange = () => renderBoard();
+
 connect();
 loadTickets().catch(report);
 api("GET", "/api/models").then(renderModels).catch(report);
 renderPicker();
 renderFields();
-api("GET", "/api/intent-forms")
-  .then(({ forms: list, errors }) => {
-    forms = list;
-    formId = (forms.find((f) => f.id === "feature") ?? forms[0])?.id ?? null;
-    renderPicker();
-    renderFields();
-    $("form-errors").hidden = !errors.length;
-    $("form-errors").textContent = errors.length ? `Some intent forms couldn't be read: ${errors.join("; ")}` : "";
-  })
-  .catch(report);
+loadRepos().catch(report);

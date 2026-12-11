@@ -13,6 +13,8 @@ export type Phase = "spec" | "plan" | "build";
 
 export interface Ticket {
   id: string;
+  /** The repository the ticket works on (its worktree branches from it). */
+  repo: string;
   title: string;
   prompt: string;
   /** The tier, effort and model each phase runs with. */
@@ -79,6 +81,8 @@ const MIGRATIONS = [
   // 4 (step 03e). A tier, effort and model per phase, as JSON; NULL for older tickets, which used model throughout.
   `ALTER TABLE tickets ADD COLUMN models TEXT;
    ALTER TABLE tickets ADD COLUMN prior_cost_usd REAL NOT NULL DEFAULT 0;`,
+  // 5 (step 04b). Each ticket has its repo. Older ones: NULL, filled in at startup from their worktree (fillRepos).
+  `ALTER TABLE tickets ADD COLUMN repo TEXT;`,
 ];
 
 function migrate(db: DatabaseSync): void {
@@ -106,6 +110,7 @@ export function openStore(file: string) {
 
   const toTicket = (r: any): Ticket => ({
     id: r.id,
+    repo: r.repo ?? "",
     title: r.title,
     prompt: r.prompt,
     models: r.models ? withReview(JSON.parse(r.models)) : legacyModels(r.model),
@@ -131,10 +136,10 @@ export function openStore(file: string) {
   return {
     createTicket(t: Ticket): void {
       db.prepare(
-        `INSERT INTO tickets (id, title, prompt, model, models, status, phase, branch, worktree, session_id, check_command, cost_usd, prior_cost_usd, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO tickets (id, repo, title, prompt, model, models, status, phase, branch, worktree, session_id, check_command, cost_usd, prior_cost_usd, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
-        t.id, t.title, t.prompt, t.models.build.model, JSON.stringify(t.models), t.status, t.phase, t.branch, t.worktree, t.sessionId,
+        t.id, t.repo, t.title, t.prompt, t.models.build.model, JSON.stringify(t.models), t.status, t.phase, t.branch, t.worktree, t.sessionId,
         t.checkCommand, t.costUsd, t.priorCostUsd, t.createdAt,
       ); // model: still filled, for the NOT NULL column from step 01
     },
@@ -175,6 +180,13 @@ export function openStore(file: string) {
      * After a restart nothing is running any more: mark unfinished tickets and their open requests as stale.
      * spec_review, plan_review, checks_failed and review_failed are resting states (nothing runs while they wait for you), so they stay.
      */
+    /** Tickets from before step 04b don't know their repo: `find` works it out from the worktree. */
+    fillRepos(find: (worktree: string) => string | null): void {
+      for (const r of db.prepare(`SELECT id, worktree FROM tickets WHERE repo IS NULL`).all() as { id: string; worktree: string }[]) {
+        db.prepare(`UPDATE tickets SET repo = ? WHERE id = ?`).run(find(r.worktree), r.id);
+      }
+    },
+
     markInterrupted(): number {
       db.exec(`UPDATE items SET meta = json_set(meta, '$.state', 'expired')
                WHERE kind = 'request' AND json_extract(meta, '$.state') = 'pending'`);

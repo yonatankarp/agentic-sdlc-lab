@@ -24,7 +24,10 @@ test("a step-01 database is migrated in place: old tickets become build phase", 
   assert.equal(store.getTicket("old")!.checkCommand, null, "no checks were ever agreed for it");
   assert.deepEqual(store.getTicket("old")!.models.build, { tier: "fast", effort: "high", model: "haiku" }, "its one model, for every phase");
   assert.equal(store.getTicket("old")!.priorCostUsd, 0);
+  assert.equal(store.getTicket("old")!.repo, "", "its repo isn't known until the server fills it in");
+  store.fillRepos((worktree) => (worktree === "w" ? "/repos/r" : null));
+  assert.equal(store.getTicket("old")!.repo, "/repos/r", "found from its worktree");
   openStore(file); // opening again runs nothing twice
   const v = new DatabaseSync(file).prepare("PRAGMA user_version").get() as { user_version: number };
-  assert.equal(v.user_version, 4);
+  assert.equal(v.user_version, 5);
 });

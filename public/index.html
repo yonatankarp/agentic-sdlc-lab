@@ -16,7 +16,10 @@
     h1 { font-size: 18px; margin: 0; }
     #repo { color: var(--muted); font-size: 12px; }
     form#new { display: grid; grid-template-columns: 1fr 110px auto; gap: 8px; }
-    form#new > #pick, form#new > #fields, form#new > #form-errors, form#new > #models { grid-column: 1 / -1; }
+    form#new > #pick, form#new > #fields, form#new > #form-errors, form#new > #models, form#new > #repo-row { grid-column: 1 / -1; }
+    #repo-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    #repo-row select { min-width: 260px; }
+    #github { display: flex; gap: 6px; }
     #models summary { cursor: pointer; color: var(--muted); }
     #model-rows { display: grid; grid-template-columns: max-content 140px 140px; gap: 6px 8px; align-items: center; margin-top: 6px; }
     #pick { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -71,8 +74,13 @@
 </head>
 <body>
   <main>
-    <header><h1>Agentic SDLC Lab</h1><span id="repo"></span></header>
+    <header><h1>Agentic SDLC Lab</h1><select id="repo-filter" aria-label="Show tickets of"><option value="">All repositories</option></select></header>
     <form id="new" aria-label="New ticket">
+      <div id="repo-row">
+        <select name="repo" required aria-label="Repository"></select>
+        <span id="github"><input name="github" placeholder="owner/name or github.com link" aria-label="GitHub repository to add"><button type="button" id="clone">Add from GitHub</button></span>
+        <span id="repo-hint" class="muted"></span>
+      </div>
       <input name="title" placeholder="Title (optional)" aria-label="Title">
       <label title="Agree on the requirements (what and why) before the implementation plan (how). Untick for small fixes."><input type="checkbox" name="specFirst" checked> Spec first</label>
       <button class="primary" type="submit">Create ticket</button>
