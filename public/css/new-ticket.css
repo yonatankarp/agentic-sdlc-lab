@@ -1,21 +1,23 @@
 #new-open { margin-left: auto; }
-#new-dialog { width: min(760px, 94vw); max-height: 90vh; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); overflow: hidden; }
-#new-dialog::backdrop { background: rgb(0 0 0 / .45); }
-form#new { display: flex; flex-direction: column; gap: 12px; padding: 16px 20px; max-height: 90vh; }
+/* A sheet (HIG): a focused task over the dimmed board. */
+#new-dialog { width: min(720px, 94vw); max-height: 88vh; padding: 0; border: 0; border-radius: var(--r-lg); background: var(--surface); color: var(--label); box-shadow: var(--shadow-lg); overflow: hidden; }
+#new-dialog::backdrop { background: rgb(0 0 0 / .35); backdrop-filter: blur(2px); }
+form#new { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-5); max-height: 88vh; }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; }
-.dialog-head h2 { font-size: 16px; margin: 0; }
-.dialog-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.dialog-head h2 { font-size: var(--text-xl); font-weight: 700; letter-spacing: -.02em; margin: 0; }
+.dialog-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding-top: var(--space-4); border-top: .5px solid var(--separator); }
+.dialog-foot button.primary { padding: 7px 18px; }
+form#new > input[name="title"] { font-size: var(--text-lg); padding: 8px 12px; }
 #repo-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 #repo-row select { min-width: 260px; }
 #github { display: flex; gap: 6px; }
-#models summary { cursor: pointer; color: var(--muted); }
+#models summary { cursor: pointer; color: var(--label-2); font-size: var(--text-sm); }
 #model-rows { display: grid; grid-template-columns: max-content 140px 140px; gap: 6px 8px; align-items: center; margin-top: 6px; }
-#pick { display: flex; flex-wrap: wrap; gap: 6px; }
-#pick button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
-#fields { display: flex; flex-direction: column; gap: 10px; flex: 1 1 auto; min-height: 120px; overflow-y: auto; }
-#pick { align-items: center; }
+#pick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+#fields { display: flex; flex-direction: column; gap: var(--space-4); padding: 2px; flex: 1 1 auto; min-height: 120px; overflow-y: auto; }
 #fields .field { display: flex; flex-direction: column; gap: 2px; }
 #fields .field-label { font-weight: 600; }
+#fields .field textarea, #fields .field input, #fields .field select { margin-top: 4px; }
 #fields textarea { min-height: 60px; }
 #fields textarea[name="prompt"] { min-height: 160px; }
 #fields textarea.code { font-family: ui-monospace, monospace; }

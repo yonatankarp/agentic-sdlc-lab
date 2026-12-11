@@ -14,7 +14,7 @@ export function renderPicker() {
   const choices = [...forms.map((f) => [f.id, f.name, f.description]), [null, "Blank", "Free text, no form"]];
   const chosen = choices.find(([id]) => id === formId);
   $("pick").replaceChildren(
-    ...choices.map(([id, name]) =>
+    el("span", { className: "segmented" }, ...choices.map(([id, name]) =>
       el("button", {
         type: "button",
         ariaPressed: String(id === formId),
@@ -24,7 +24,7 @@ export function renderPicker() {
           renderFields();
         },
       }, name),
-    ),
+    )),
     el("span", { className: "muted" }, chosen?.[2] ?? ""),
   );
 }

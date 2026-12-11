@@ -49,7 +49,7 @@ function renderDebug() {
       : "No agent runs recorded (tickets from before step 06 have none).",
 
     el("h3", {}, "Timeline"),
-    table(["Status", "At", "For"], timeline.map((s, i) => [s.status.replace("_", " "), clock(s.ts), i < timeline.length - 1 ? secs(timeline[i + 1].ts - s.ts) : "now"])),
+    table(["Status", "At", "For"], timeline.map((s, i) => [state.statuses[s.status]?.label ?? s.status, clock(s.ts), i < timeline.length - 1 ? secs(timeline[i + 1].ts - s.ts) : "now"])),
 
     el("h3", {}, `Tool calls (${calls.length})`),
     list(counts),

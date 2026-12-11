@@ -3,24 +3,45 @@ import { select } from "./drawer.js";
 import { repoName } from "./repos.js";
 import { state, status } from "./state.js";
 
+/** The status table's label, in its colour. */
+export const pill = (t) => el("span", { className: `pill tone-${status(t).tone ?? "neutral"}` }, status(t).label ?? t.status);
+
+// spec → plan → build → review → ship: done, current, still to come.
+const STEPS = ["spec", "plan", "build", "review", "ship"];
+const stepOf = (t) => (status(t).step === "finished" ? STEPS.length : STEPS.indexOf(status(t).step ?? t.phase));
+export function steps(t) {
+  const now = stepOf(t);
+  return el("span", { className: `steps tone-${status(t).tone}`, title: `Step: ${STEPS[now] ?? "finished"}`, ariaHidden: "true" },
+    ...STEPS.map((_, i) => el("i", { className: i < now ? "done" : i === now ? "now" : "" })));
+}
+
+export const ago = (ts) => {
+  const m = Math.round((Date.now() - ts) / 60_000);
+  return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
+};
+
 export function renderBoard() {
   const board = $("board");
   board.replaceChildren();
   const only = $("repo-filter").value; // "": every repo
   const sorted = [...state.tickets.values()].filter((t) => !only || t.repo === only).sort((a, b) => b.createdAt - a.createdAt);
   for (const name of state.columns) {
-    const col = el("section", { className: "column" }, el("h2", {}, name));
-    for (const t of sorted.filter((t) => status(t).column === name)) {
+    const mine = sorted.filter((t) => status(t).column === name);
+    const col = el("section", { className: `column${name === "Needs you" ? " col-needs" : ""}`, ariaLabel: `${name}: ${mine.length}` },
+      el("h2", {}, name, el("span", { className: "count" }, mine.length || "")));
+    for (const t of mine) {
       const card = el(
         "div",
         { className: `card${t.id === state.selectedId ? " selected" : ""}`, tabIndex: 0, role: "button" },
+        el("div", {}, pill(t)),
         el("div", { className: "title" }, t.title),
-        el("div", { className: `sub${status(t).column === "Needs you" ? " needs" : ""}` }, `${repoName(t.repo)} · ${t.models[t.phase].tier} · ${t.phase} · ${t.status} · ${money(t.costUsd)}`),
+        el("div", { className: "meta" }, steps(t), `${repoName(t.repo)} · ${ago(t.createdAt)}`, el("span", { className: "cost" }, money(t.costUsd))),
       );
       card.onclick = () => select(t.id);
       card.onkeydown = (e) => e.key === "Enter" && select(t.id);
       col.append(card);
     }
+    if (!mine.length) col.append(el("div", { className: "empty" }, "Nothing here"));
     board.append(col);
   }
 }

@@ -17,6 +17,7 @@ function renderDoc(it) {
     return box;
   }
   // The agent proposed it; you approve it, as is or edited. It runs without asking, in the sandbox.
+  box.classList.add("decision");
   const cmd = isPlan && el("input", { className: "cmd", value: command, placeholder: "No checks", ariaLabel: "Check command" });
   const note = el("textarea", { placeholder: "Feedback (required to request changes, optional note when approving)", ariaLabel: `${isPlan ? "Plan" : "Spec"} feedback` });
   const approve = el("button", { className: "primary", type: "button" }, isPlan ? "Approve and build" : "Approve and plan");
@@ -40,6 +41,7 @@ function renderRequest(it) {
   if (!isQuestion) {
     box.append(el("pre", {}, tool === "Bash" ? input.command : JSON.stringify(input, null, 2)));
     if (reqState === "pending") {
+      box.classList.add("decision");
       const approve = el("button", { className: "primary", type: "button" }, "Approve");
       const deny = el("button", { type: "button" }, "Deny");
       approve.onclick = () => api("POST", `/api/requests/${it.id}`, { allow: true }).catch(report);
@@ -54,6 +56,7 @@ function renderRequest(it) {
     for (const q of questions) box.append(`${q.question}\n→ ${it.meta.answers?.[q.question] ?? "(no answer)"}\n`);
     return box;
   }
+  box.classList.add("decision");
   const form = el("form");
   questions.forEach((q, i) => {
     const set = el("fieldset", {}, el("legend", {}, q.question));

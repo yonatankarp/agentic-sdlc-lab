@@ -1,2 +1,6 @@
-.item.check.pass { border-color: var(--good); }
-.item.check.fail { border-color: var(--bad); }
+.item.check.pass { box-shadow: var(--shadow), inset 3px 0 0 var(--tone-success); }
+.item.check.fail { box-shadow: var(--shadow), inset 3px 0 0 var(--tone-danger); }
+.item.check strong { font-weight: 600; }
+.item.check code { font-size: var(--text-sm); color: var(--label-2); }
+.item.check details { margin-top: var(--space-2); }
+.item.check summary { cursor: pointer; color: var(--label-2); font-size: var(--text-sm); }

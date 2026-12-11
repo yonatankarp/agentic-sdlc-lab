@@ -1,5 +1,7 @@
-.item.request { border-color: var(--warn); }
-.item.plan, .item.spec { border-color: var(--accent); border-width: 2px; }
-.item.spec textarea, .item.plan textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 8px; min-height: 48px; }
-.item.plan .cmd-label { display: block; margin-top: 8px; }
-.item.plan input.cmd { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; font-family: ui-monospace, monospace; }
+/* Spec, plan and the agent's requests: cards with their actions. When pending they are pinned (#decision). */
+.item.spec, .item.plan { box-shadow: var(--shadow), inset 3px 0 0 var(--accent); }
+.item.request { box-shadow: var(--shadow), inset 3px 0 0 var(--tone-attention); }
+.item.request pre { padding: var(--space-2) var(--space-3); border-radius: var(--r-sm); background: var(--fill); }
+.item.spec textarea, .item.plan textarea { display: block; width: 100%; margin-top: var(--space-3); min-height: 56px; }
+.item.plan .cmd-label { display: block; margin-top: var(--space-3); }
+.item.plan input.cmd { display: block; width: 100%; margin-top: var(--space-1); font-family: var(--mono); font-size: var(--text-sm); }
