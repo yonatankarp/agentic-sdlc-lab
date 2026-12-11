@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import type { PhaseModels } from "./models.ts";
+import { legacyModels, type PhaseModels } from "./models.ts";
 
 export type Status =
   | "queued" | "running" | "needs_input" | "spec_review" | "plan_review" | "checking" | "checks_failed"
@@ -15,7 +15,7 @@ export interface Ticket {
   id: string;
   title: string;
   prompt: string;
-  /** The model and effort each phase runs with. */
+  /** The tier, effort and model each phase runs with. */
   models: PhaseModels;
   status: Status;
   phase: Phase;
@@ -76,7 +76,7 @@ const MIGRATIONS = [
   `ALTER TABLE tickets ADD COLUMN phase TEXT NOT NULL DEFAULT 'build';`,
   // 3 (step 03). Older tickets never agreed on checks: NULL.
   `ALTER TABLE tickets ADD COLUMN check_command TEXT;`,
-  // 4 (step 03e). A model and effort per phase, as JSON; NULL for older tickets, which used model throughout.
+  // 4 (step 03e). A tier, effort and model per phase, as JSON; NULL for older tickets, which used model throughout.
   `ALTER TABLE tickets ADD COLUMN models TEXT;
    ALTER TABLE tickets ADD COLUMN prior_cost_usd REAL NOT NULL DEFAULT 0;`,
 ];
@@ -105,7 +105,7 @@ export function openStore(file: string) {
     id: r.id,
     title: r.title,
     prompt: r.prompt,
-    models: r.models ? JSON.parse(r.models) : { spec: { model: r.model, effort: "high" }, plan: { model: r.model, effort: "high" }, build: { model: r.model, effort: "high" } },
+    models: r.models ? JSON.parse(r.models) : legacyModels(r.model),
     status: r.status,
     phase: r.phase,
     branch: r.branch,

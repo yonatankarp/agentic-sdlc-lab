@@ -61,7 +61,7 @@ function renderBoard() {
         "div",
         { className: `card${t.id === selectedId ? " selected" : ""}`, tabIndex: 0, role: "button" },
         el("div", { className: "title" }, t.title),
-        el("div", { className: `sub${needsYou(t) ? " needs" : ""}` }, `${t.models[t.phase].model} · ${t.phase} · ${t.status} · ${money(t.costUsd)}`),
+        el("div", { className: `sub${needsYou(t) ? " needs" : ""}` }, `${t.models[t.phase].tier} · ${t.phase} · ${t.status} · ${money(t.costUsd)}`),
       );
       card.onclick = () => select(t.id);
       card.onkeydown = (e) => e.key === "Enter" && select(t.id);
@@ -97,7 +97,7 @@ function renderHead() {
   const t = tickets.get(selectedId);
   if (!t) return;
   $("d-title").textContent = t.title;
-  $("d-sub").textContent = `${t.phase} · ${t.status} · ${t.models[t.phase].model} · ${t.branch} · ${money(t.costUsd)}`;
+  $("d-sub").textContent = `${t.phase} · ${t.status} · ${t.models[t.phase].tier} (${t.models[t.phase].model}) · ${t.branch} · ${money(t.costUsd)}`;
   $("d-cancel").hidden = CLOSED.includes(t.status);
   const finished = FINISHED.includes(t.status);
   for (const c of $("followup").elements) c.disabled = !finished;
@@ -120,7 +120,7 @@ function renderItem(it) {
   if (it.kind === "request") return renderRequest(it);
   if (it.kind === "spec" || it.kind === "plan") return renderDoc(it);
   if (it.kind === "check") return renderCheck(it);
-  const ran = it.meta.model ? ` · ${it.meta.model} (${it.meta.effort})` : "";
+  const ran = it.meta.model ? ` · ${it.meta.tier} (${it.meta.effort}), ${it.meta.model}` : "";
   const suffix = it.kind === "result" || it.kind === "error" ? `\n\n${money(it.meta.costUsd)} · ${it.meta.turns ?? "?"} turns${ran}` : "";
   return el("div", { className: `item ${it.kind}` }, it.text + suffix);
 }
@@ -329,7 +329,7 @@ $("new").onsubmit = async (e) => {
   const intent = form ? { form: form.id, answers: answers(f, form) } : { prompt: f.prompt.value };
   try {
     // Not loaded yet (no selects): send none, the server uses its defaults.
-    const models = f.elements["model-build"] && Object.fromEntries(PHASES.map((p) => [p, { model: f.elements[`model-${p}`].value, effort: f.elements[`effort-${p}`].value }]));
+    const models = f.elements["tier-build"] && Object.fromEntries(PHASES.map((p) => [p, { tier: f.elements[`tier-${p}`].value, effort: f.elements[`effort-${p}`].value }]));
     const t = await api("POST", "/api/tickets", { title: f.title.value, models, specFirst: f.specFirst.checked, ...intent });
     f.reset();
     renderFields(); // back to the form's own defaults
@@ -358,18 +358,18 @@ $("d-close").onclick = () => {
   renderBoard();
 };
 
-// ---- models: a model and effort per phase, preset to the server's defaults (reset goes back to them) ----
+// ---- models: a tier and effort per phase, preset to the server's defaults (reset goes back to them) ----
 
 const PHASES = ["spec", "plan", "build"];
-function renderModels({ models, efforts, defaults }) {
+function renderModels({ tiers, efforts, defaults }) {
   const pick = (name, label, values, current) =>
     el("select", { name, ariaLabel: label }, ...values.map((v) => el("option", { value: v, defaultSelected: v === current, selected: v === current }, v)));
   $("model-rows").replaceChildren(...PHASES.flatMap((p) => [
     el("span", {}, p[0].toUpperCase() + p.slice(1)),
-    pick(`model-${p}`, `${p} model`, models, defaults[p].model),
+    pick(`tier-${p}`, `${p} tier`, tiers, defaults[p].tier),
     pick(`effort-${p}`, `${p} effort`, efforts, defaults[p].effort),
   ]));
-  $("models").querySelector("summary").textContent = `Models: ${PHASES.map((p) => `${p} ${defaults[p].model}`).join(", ")}`;
+  $("models").querySelector("summary").textContent = `Models: ${PHASES.map((p) => `${p} ${defaults[p].tier}`).join(", ")}`;
 }
 
 connect();

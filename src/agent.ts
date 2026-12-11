@@ -101,8 +101,8 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
     // The SDK reports cost per session. A new session starts from what the ticket has spent so far.
     const priorCost = fresh ? ticket.costUsd : ticket.priorCostUsd;
     if (fresh) store.updateTicket(ticket.id, { priorCostUsd: priorCost });
-    const { model, effort } = modelFor(ticket.models, ticket.phase, job.fixRound, maxFixRounds);
-    const ran = { model, effort }; // on every result and document card: which model did this
+    const { tier, effort, model } = modelFor(ticket.models, ticket.phase, job.fixRound, maxFixRounds);
+    const ran = { tier, effort, model }; // on every result and document card: what did this
     let gotResult = false;
     let builtOk = false;
     let failure: string | null = null;

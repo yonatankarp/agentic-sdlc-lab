@@ -7,9 +7,9 @@ import path from "node:path";
 import { artifactDir, recordArtifacts } from "../src/artifacts.ts";
 import { openStore, type Item, type Ticket } from "../src/store.ts";
 import { createWorktree, slugify, ticketName } from "../src/worktree.ts";
-import { defaultModels } from "../src/models.ts";
+import { modelSettings, ticketModels } from "../src/models.ts";
 
-const MODELS = defaultModels({}); // spec and plan on opus, build on sonnet
+const MODELS = ticketModels(undefined, modelSettings({})); // spec and plan strong (opus), build balanced (sonnet)
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 

@@ -6,9 +6,9 @@ import { createRunner, type QueryFn } from "../src/agent.ts";
 import type { CheckResult, RunCheck } from "../src/checks.ts";
 import { PLAN_TOOLS } from "../src/permissions.ts";
 import { openStore, type Item, type Phase, type Status, type Ticket } from "../src/store.ts";
-import { defaultModels } from "../src/models.ts";
+import { modelSettings, ticketModels } from "../src/models.ts";
 
-const MODELS = defaultModels({}); // spec and plan on opus, build on sonnet
+const MODELS = ticketModels(undefined, modelSettings({})); // spec and plan strong (opus), build balanced (sonnet)
 
 const PASS: CheckResult = { exitCode: 0, output: "all green", timedOut: false, durationMs: 5 };
 const FAIL: CheckResult = { exitCode: 1, output: "1 test failed: add(2, 3) expected 5, got -1", timedOut: false, durationMs: 5 };

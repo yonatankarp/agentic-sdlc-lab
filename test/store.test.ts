@@ -22,7 +22,7 @@ test("a step-01 database is migrated in place: old tickets become build phase", 
   assert.equal(store.getTicket("old")!.phase, "build");
   assert.equal(store.getTicket("old")!.costUsd, 0.5, "existing data is kept");
   assert.equal(store.getTicket("old")!.checkCommand, null, "no checks were ever agreed for it");
-  assert.deepEqual(store.getTicket("old")!.models.build, { model: "haiku", effort: "high" }, "its one model, for every phase");
+  assert.deepEqual(store.getTicket("old")!.models.build, { tier: "fast", effort: "high", model: "haiku" }, "its one model, for every phase");
   assert.equal(store.getTicket("old")!.priorCostUsd, 0);
   openStore(file); // opening again runs nothing twice
   const v = new DatabaseSync(file).prepare("PRAGMA user_version").get() as { user_version: number };
