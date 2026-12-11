@@ -95,3 +95,25 @@ The server prints the link, but you still copy it by hand. On macOS, `open <url>
 1. Add `OPEN_BROWSER=1`: when it is set and a new token was just made, the server runs `open` on the link after `listen`.
 2. Use `execFile`, not `exec`, and say in the PR description why that matters even though the URL is ours. Hint: what does a shell do with `#` and `&`?
 3. Question: does running `open` change where the token can be seen? Think about which process gets it as an argument and who can list processes.
+
+## Exercise answers
+
+`OPEN_BROWSER=1` is in `src/server.ts`, in the `listen` callback. It runs only when a new token was just made, because later starts have no link to open.
+
+**Why `execFile`, not `exec`.** `exec` hands one string to a shell (`/bin/sh -c "open http://…"`), and the shell reads it as shell syntax. `execFile` starts `open` directly, with the link as one argument, and no shell is involved. Same URL, both ways:
+
+```
+exec("echo " + url)    -> "http://localhost:3457/?a=1"
+execFile("echo", [url]) -> "http://localhost:3457/?a=1&b=2#x"
+```
+
+The shell took `&` as "run in the background" and tried to run `b=2#x` as a second command. Our link happens to be safe today: the port is a number and the token is base64url (letters, digits, `-`, `_`). So `exec` would work now. The point of `execFile` is that it stays correct when someone later adds a query parameter, or when a value comes from somewhere less tidy. It's the same reason you bind SQL parameters instead of concatenating strings, even for values you trust.
+
+In Kotlin terms, `exec` is `Runtime.exec(arrayOf("sh", "-c", "open $url"))` and `execFile` is `ProcessBuilder("open", url)`.
+
+**Does `open` change where the token can be seen?** A little.
+
+- While `open` runs, the link is in its argument list. Any process running as you can list arguments with `ps -ax -o args`, and that includes the agent. But `open` exits within milliseconds of the server starting, and no agent is running then (unfinished tickets are marked interrupted, not restarted). The agent would have to be polling `ps` at that exact moment.
+- `open` hands the link to your browser. From there it's the same as pasting it: the browser may keep the full address in its history file before `app.js` clears it from the address bar. That's the "reads the browser's profile files" case listed above.
+
+Checked with a fake `open` first on `PATH` that records its arguments: it's called once on the first start with exactly the printed link, and not at all with the flag off or on later starts.

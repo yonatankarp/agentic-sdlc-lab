@@ -32,6 +32,7 @@ TARGET_REPO=/path/to/some/git/repo npm start
 | `TARGET_REPO` | (required) | Git repo the agents work on. Each ticket gets its own branch and worktree; the repo's checkout is never touched. |
 | `DATA_DIR` | `~/.agentic-sdlc-lab` | SQLite database, worktrees, the API token's hash |
 | `PORT` | `3457` | Bound to 127.0.0.1 only |
+| `OPEN_BROWSER` | (off) | `1`: on the first start, open the token link in your default browser (macOS `open`) |
 | `MAX_TURNS` | `30` | Per run (planning, each revision and the build are separate runs) |
 | `MAX_BUDGET_USD` | `1` | Per run; the SDK stops the agent past this |
 

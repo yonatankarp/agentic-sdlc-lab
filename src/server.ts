@@ -2,6 +2,7 @@ import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { query } from "@anthropic-ai/claude-agent-sdk";
@@ -177,8 +178,12 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, "127.0.0.1", () => {
   if (newToken) {
     // After #, which browsers never send to a server. Printed once: only its hash is on disk.
+    const link = `http://localhost:${PORT}/#token=${newToken}`;
     console.log(`Agentic SDLC lab: open this link once, your browser keeps the token:`);
-    console.log(`  http://localhost:${PORT}/#token=${newToken}`);
+    console.log(`  ${link}`);
+    // execFile passes the link as one argument, no shell: nothing in it is parsed as shell syntax.
+    // shortcut: `open` is macOS only; use xdg-open on Linux if this ever runs there.
+    if (process.env.OPEN_BROWSER === "1") execFile("open", [link], (err) => err && console.error(`Could not open the browser: ${err.message}`));
   } else {
     console.log(`Agentic SDLC lab on http://localhost:${PORT} (lost the token? delete ${tokenFile} and restart)`);
   }
