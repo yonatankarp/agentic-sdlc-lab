@@ -4,6 +4,7 @@ import { EventEmitter } from "node:events";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { createRunner, type QueryFn } from "../src/agent.ts";
 import type { CheckResult, RunCheck } from "../src/checks.ts";
+import { PLAN_TOOLS } from "../src/permissions.ts";
 import { openStore, type Item, type Phase, type Status, type Ticket } from "../src/store.ts";
 
 const PASS: CheckResult = { exitCode: 0, output: "all green", timedOut: false, durationMs: 5 };
@@ -432,4 +433,60 @@ test("a failure to record shows as an error card and doesn't stop the ticket", a
   await new Promise((r) => setImmediate(r));
   assert.equal(store.getTicket("t-1")!.status, "done");
   assert.match(store.listItems("t-1").find((i) => i.kind === "error")!.text, /audit artifacts: disk full/);
+});
+
+const SPEC = "## Problem\nadd() is wrong.\n\n## Acceptance criteria\nAC1: add(2, 3) is 5.";
+const specResult = (spec: string) =>
+  msg({ type: "result", subtype: "success", result: "{json}", structured_output: { spec }, total_cost_usd: 0.01, num_turns: 2, session_id: "s-1" });
+
+test("spec first: spec → changes → approved spec → plan → approved plan → build, one session", async () => {
+  let runs = 0;
+  const { store, runner, calls, prompts, recorded, statusIs } = setup(async function* () {
+    runs++;
+    if (runs <= 2) yield specResult(runs === 1 ? SPEC : `${SPEC}\nAC2: add(-1, 1) is 0.`);
+    else if (runs === 3) yield planResult("node --test");
+    else yield result(0.02);
+  }, "spec");
+
+  let review = statusIs("spec_review");
+  runner.enqueue("t-1", "spec it", false);
+  await review;
+  assert.deepEqual(calls[0].tools, PLAN_TOOLS, "the spec run is read-only");
+  assert.deepEqual(Object.keys((calls[0].outputFormat as any).schema.properties), ["spec"]);
+  assert.equal(runner.reviewPlan("t-1", true, ""), false, "no plan to approve yet");
+
+  review = statusIs("spec_review");
+  assert.equal(runner.reviewSpec("t-1", false, "Cover negatives too."), true);
+  await review;
+  assert.match(prompts[1], /changes to the spec:\n\nCover negatives too\.[\s\S]*revised spec,/);
+  assert.equal(calls[1].resume, "s-1");
+
+  const planReview = statusIs("plan_review");
+  runner.reviewSpec("t-1", true, "Keep it small.");
+  await planReview;
+  assert.match(prompts[2], /PLANNING phase[\s\S]*approved spec[\s\S]*Keep it small\./);
+  assert.deepEqual(Object.keys((calls[2].outputFormat as any).schema.properties), ["plan", "checkCommand"]);
+  assert.equal(calls[2].resume, "s-1", "the planner sees the spec conversation");
+
+  const done = statusIs("done");
+  runner.reviewPlan("t-1", true, "");
+  await done;
+  await new Promise((r) => setImmediate(r));
+  const specs = store.listItems("t-1").filter((i) => i.kind === "spec");
+  assert.deepEqual(specs.map((s) => s.meta.state), ["changes_requested", "approved"]);
+  assert.equal(specs[0].meta.feedback, "Cover negatives too.");
+  assert.equal(store.getTicket("t-1")!.phase, "build");
+  assert.deepEqual(recorded, ["spec approved", "plan approved", "done"]);
+});
+
+test("cancelling a spec waiting for review", async () => {
+  const { store, runner, statusIs } = setup(async function* () {
+    yield specResult(SPEC);
+  }, "spec");
+  const review = statusIs("spec_review");
+  runner.enqueue("t-1", "spec it", false);
+  await review;
+  assert.equal(runner.cancel("t-1"), true);
+  assert.equal(store.getTicket("t-1")!.status, "cancelled");
+  assert.equal(store.listItems("t-1").find((i) => i.kind === "spec")!.meta.state, "cancelled");
 });

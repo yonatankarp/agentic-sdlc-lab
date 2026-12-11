@@ -7,7 +7,46 @@ import type { Phase } from "./store.ts";
  * The gate is enforced by the tool list, not by asking the model nicely: in the plan
  * phase Edit, Write and Bash do not exist. The prompts only tell it what we expect.
  */
-export const PHASE_TOOLS: Record<Phase, string[]> = { plan: PLAN_TOOLS, build: TOOLS };
+export const PHASE_TOOLS: Record<Phase, string[]> = { spec: PLAN_TOOLS, plan: PLAN_TOOLS, build: TOOLS };
+
+/** The spec: requirement level (what and why), the product side's document. The plan says how. */
+export interface SpecOutput {
+  spec: string;
+}
+export const SPEC_SCHEMA = {
+  type: "object",
+  properties: { spec: { type: "string", description: "The spec, in Markdown" } },
+  required: ["spec"],
+  additionalProperties: false,
+};
+
+export function specPrompt(task: string): string {
+  return `You are in the SPEC phase: we agree on the requirements before anyone plans the implementation. You can read the code (to understand today's behavior) but not change it. A human reviews the spec, and only then is an implementation planned.
+
+Write at the requirement level: what should be true and why, from the user's or product's point of view. No implementation details: no files, functions or libraries; that is the plan's job, later.
+
+If something about the requirements is unclear or has real options (scope, edge cases, behavior on errors), ask with AskUserQuestion before writing. We are finalizing the requirements together.
+
+Return the spec as structured output: \`spec\`, Markdown with exactly these sections:
+
+## Problem
+Who has it, and why it matters. Two or three sentences.
+
+## Requirements
+Numbered (R1, R2, ...). Each one a behavior, not a design.
+
+## Acceptance criteria
+Numbered (AC1, AC2, ...). Each one checkable: given / when / then, or a concrete example. Together they prove the requirements.
+
+## Non-goals
+What this deliberately does not cover. Write "None" if there are none.
+
+## Open questions
+What is still undecided. Write "None" if there are none.
+
+Request:
+${task}`;
+}
 
 /** What a planning run returns, as structured output: parsed by the SDK, not dug out of Markdown. */
 export interface PlanOutput {
@@ -41,7 +80,7 @@ One or two sentences.
 Each file to change or add, and what changes in it.
 
 ## Verification
-How we will know it works: tests to add or run, commands, what to look at.
+How we will know it works: tests to add or run, commands, what to look at. If there is an approved spec, say which test or check proves each acceptance criterion (AC1, AC2, ...).
 
 ## Risks and open questions
 Anything the reviewer should decide or watch out for. Write "None" if there are none.
@@ -54,12 +93,19 @@ Task:
 ${task}`;
 }
 
-export function revisePrompt(feedback: string): string {
-  return `The reviewer asked for changes to the plan:
+export function revisePrompt(phase: "spec" | "plan", feedback: string): string {
+  const what = phase === "spec" ? "spec" : "plan and check command";
+  return `The reviewer asked for changes to the ${phase}:
 
 ${feedback}
 
-You are still in the planning phase (read-only). Return the full revised plan and check command, in the same structured format.`;
+You are still in the ${phase} phase (read-only). Return the full revised ${what}, in the same structured format.`;
+}
+
+/** After the spec is approved, the same session plans its implementation. */
+export function planFromSpecPrompt(note: string): string {
+  const task = "Plan the implementation of the approved spec above. The requirements are settled; the plan says how. Cover every acceptance criterion.";
+  return planPrompt(note ? `${task}\n\nNote from the reviewer:\n${note}` : task);
 }
 
 export function buildPrompt(note: string, checkCommand: string): string {

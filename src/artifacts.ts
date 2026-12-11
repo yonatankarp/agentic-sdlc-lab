@@ -7,7 +7,8 @@ import { ticketName } from "./worktree.ts";
 /**
  * Each ticket's audit trail, committed to its branch next to the code (the SDLC playbook's artifacts):
  *   intent.md        what you asked for, in your words
- *   plan.md          the approved plan, the agreed checks, every revision and its feedback
+ *   spec.md          the agreed requirements (what and why), every revision and its feedback
+ *   plan.md          the approved implementation plan (how), the agreed checks, every revision
  *   verification.md  every check run and its result
  *   approvals.md     everything the agent asked to do, and your answer
  * The database is the source of truth. The server renders these files from it and commits them, so
@@ -44,30 +45,27 @@ ${t.prompt}
 `;
 }
 
-export function renderPlan(t: Ticket, items: Item[]): string | null {
-  const plans = items.filter((i) => i.kind === "plan");
+/** spec.md (requirements: what and why) or plan.md (implementation: how), with the revision history. */
+export function renderDoc(t: Ticket, items: Item[], kind: "spec" | "plan"): string | null {
+  const plans = items.filter((i) => i.kind === kind);
   if (!plans.length) return null;
   const current = plans.at(-1)!;
   const state = String(current.meta.state);
-  const command = typeof current.meta.checkCommand === "string" ? current.meta.checkCommand : "";
-  const out = [
-    `# Plan: ${t.title}`,
-    "",
-    "| | |",
-    "|---|---|",
-    `| Ticket | \`${t.id}\` |`,
-    `| State | ${state.replace("_", " ")} |`,
-    `| Checks | ${command ? `\`${command.replace(/\|/g, "\\|")}\`` : "none"} |`,
-    `| Versions | ${plans.length} |`,
-  ];
+  const name = kind === "spec" ? "Spec" : "Plan";
+  const out = [`# ${name}: ${t.title}`, "", "| | |", "|---|---|", `| Ticket | \`${t.id}\` |`, `| State | ${state.replace("_", " ")} |`];
+  if (kind === "plan") {
+    const command = typeof current.meta.checkCommand === "string" ? current.meta.checkCommand : "";
+    out.push(`| Checks | ${command ? `\`${command.replace(/\|/g, "\\|")}\`` : "none"} |`);
+  }
+  out.push(`| Versions | ${plans.length} |`);
   if (current.meta.feedback) out.push("", "## Note from the reviewer", "", String(current.meta.feedback));
-  out.push("", "## Plan", "", current.text);
+  out.push("", `## ${name}`, "", current.text);
   if (plans.length > 1) {
     out.push("", "## Earlier versions", "");
     plans.slice(0, -1).forEach((p, i) => {
       out.push(`### Version ${i + 1}: ${String(p.meta.state).replace("_", " ")}, ${when(p.ts)}`, "");
       if (p.meta.feedback) out.push(`Feedback: ${p.meta.feedback}`, "");
-      out.push("<details><summary>Plan text</summary>", "", p.text, "", "</details>", "");
+      out.push(`<details><summary>${name} text</summary>`, "", p.text, "", "</details>", "");
     });
   }
   return out.join("\n") + "\n";
@@ -123,7 +121,8 @@ export function recordArtifacts(store: Store, ticketId: string, milestone: strin
   fs.mkdirSync(dir, { recursive: true });
   const files: Record<string, string | null> = {
     "intent.md": renderIntent(t),
-    "plan.md": renderPlan(t, items),
+    "spec.md": renderDoc(t, items, "spec"),
+    "plan.md": renderDoc(t, items, "plan"),
     "verification.md": renderVerification(t, items),
     "approvals.md": renderApprovals(t, items),
   };

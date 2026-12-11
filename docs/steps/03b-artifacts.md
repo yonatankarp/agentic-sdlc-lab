@@ -23,7 +23,7 @@ It follows Anthropic's [AI-native SDLC playbook](https://claude.com/resources/ar
 | Playbook artifact | Here | Committed |
 |---|---|---|
 | `intent.md`: the problem in the requester's words | your ticket text, verbatim | when the ticket is created |
-| `spec.md`: reviewed against org policies | none: folded into the plan for a single user | |
+| `spec.md`: the requirements, what and why | the agreed spec and its revisions ([step 03c](03c-spec.md)) | when you approve it |
 | `plan.md`: the approved plan | the plan, plus the agreed check command and the revision history | when you approve it |
 | the diff and its tests | `verification.md`: every check run | when the ticket stops |
 | agent runs under their own identity | commits by `agentic-sdlc-lab`, not you; `approvals.md` | every commit |
@@ -67,7 +67,6 @@ A haiku ticket on a scratch repo ($0.003) left three commits on its branch, all 
 - **Record a plan that's still waiting**, or record every fix run separately. Both show up in the next record.
 - **Survive deleting the branch.** The record lives on the branch; if you throw the branch away unmerged, it goes too (the database still has everything).
 - **Sign commits.** The lab's commits aren't signed, and they're authored by `agentic-sdlc-lab@localhost`, not you.
-- **Write `spec.md`.** For one user, the plan is the spec.
 
 ## Exercise
 

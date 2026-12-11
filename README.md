@@ -17,13 +17,14 @@ The lessons in [`docs/lessons/`](docs/lessons/) walk through the code line by li
 | [02b](docs/steps/02b-api-token.md) | Harden | The API needs a token, so an agent's `curl localhost` can't drive the board | ✅ |
 | [03](docs/steps/03-verify.md) | Verify | The planner proposes a check command you approve; the server runs it in a sandbox after each build, and the agent fixes failures (bounded) | ✅ |
 | [03b](docs/steps/03b-artifacts.md) | Audit | Each ticket's intent, plan, checks and approvals are committed to its branch, written by the server | ✅ |
+| [03c](docs/steps/03c-spec.md) | Spec | Before the plan (how), the agent drafts the requirements (what and why) with you; you approve them, then it plans against their acceptance criteria | ✅ |
 | 04 | Review | A separate reviewer agent with fresh context checks the diff against `plan.md`, writes `review.md`; findings go back to Implement. Fix rounds may not edit tests without asking | |
 | 05 | Ship | Diff view, PR via `gh`, worktree cleanup; agents in CI | |
 | 06 | Observe | Cost/time/retries per ticket, a small eval set to compare models and prompts | |
 | 07 | Context | The target repo's CLAUDE.md (loaded without its settings), skills, MCP (tickets from an issue tracker) | |
 | 08 | Scale | 2–3 tickets at once; the agent's Bash runs in the step 03 sandbox instead of asking each time | |
 
-The roadmap follows Anthropic's [AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook) where it fits a single-user tool: plan → build → verify → review → ship, each stage leaving a committed artifact the next one reads. Its Design stage (`spec.md`, reviewed against org policies) is folded into the plan, and production monitoring is out of scope.
+The roadmap follows Anthropic's [AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook) where it fits a single-user tool: intent → spec → plan → build → verify → review → ship, each stage leaving a committed artifact the next one reads. Production monitoring is out of scope.
 
 ## Run
 

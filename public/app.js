@@ -4,7 +4,7 @@
 const COLUMNS = [
   ["Queued", ["queued"]],
   ["Running", ["running", "checking"]],
-  ["Needs you", ["needs_input", "plan_review", "checks_failed"]],
+  ["Needs you", ["needs_input", "spec_review", "plan_review", "checks_failed"]],
   ["Done", ["done"]],
   ["Stopped", ["failed", "interrupted", "cancelled"]],
 ];
@@ -107,7 +107,7 @@ function renderItems() {
   const box = $("items");
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   // The plan card repeats the agent's last message, so that message is not shown twice.
-  const shown = items.filter((it, i) => !(it.kind === "assistant" && items[i + 1]?.kind === "plan" && items[i + 1].text === it.text));
+  const shown = items.filter((it, i) => !(it.kind === "assistant" && ["spec", "plan"].includes(items[i + 1]?.kind) && items[i + 1].text === it.text));
   box.replaceChildren(...shown.map(renderItem));
   if (live) box.append(el("div", { className: `item ${live.kind} live` }, live.text));
   if (nearBottom) box.scrollTop = box.scrollHeight;
@@ -118,35 +118,34 @@ function renderItem(it) {
     return el("div", { className: "item tool" }, it.text, el("details", {}, el("summary", {}, "input"), el("pre", {}, JSON.stringify(it.meta.input, null, 2))));
   }
   if (it.kind === "request") return renderRequest(it);
-  if (it.kind === "plan") return renderPlan(it);
+  if (it.kind === "spec" || it.kind === "plan") return renderDoc(it);
   if (it.kind === "check") return renderCheck(it);
   const suffix = it.kind === "result" || it.kind === "error" ? `\n\n${money(it.meta.costUsd)} · ${it.meta.turns ?? "?"} turns` : "";
   return el("div", { className: `item ${it.kind}` }, it.text + suffix);
 }
 
-function renderPlan(it) {
+// The spec (what and why) and the plan (how) get the same review card; only the plan carries the checks.
+function renderDoc(it) {
+  const isPlan = it.kind === "plan";
   const { state, feedback } = it.meta;
-  const box = el("div", { className: "item plan" }, el("strong", {}, "Plan"), ` (${state.replace("_", " ")})\n\n`, it.text);
+  const box = el("div", { className: `item ${it.kind}` }, el("strong", {}, isPlan ? "Plan" : "Spec"), ` (${state.replace("_", " ")})\n\n`, it.text);
   if (feedback) box.append(`\n\nReviewer: ${feedback}`);
   const command = it.meta.checkCommand ?? "";
-  if (state !== "pending" || tickets.get(it.ticketId)?.status !== "plan_review") {
-    box.append("\n\n", el("strong", {}, "Checks: "), command ? el("code", {}, command) : "none");
+  if (state !== "pending" || tickets.get(it.ticketId)?.status !== `${it.kind}_review`) {
+    if (isPlan) box.append("\n\n", el("strong", {}, "Checks: "), command ? el("code", {}, command) : "none");
     return box;
   }
   // The agent proposed it; you approve it, as is or edited. It runs without asking, in the sandbox.
-  const cmd = el("input", { className: "cmd", value: command, placeholder: "No checks", ariaLabel: "Check command" });
-  const note = el("textarea", { placeholder: "Feedback (required to request changes, optional note when approving)", ariaLabel: "Plan feedback" });
-  const approve = el("button", { className: "primary", type: "button" }, "Approve and build");
+  const cmd = isPlan && el("input", { className: "cmd", value: command, placeholder: "No checks", ariaLabel: "Check command" });
+  const note = el("textarea", { placeholder: "Feedback (required to request changes, optional note when approving)", ariaLabel: `${isPlan ? "Plan" : "Spec"} feedback` });
+  const approve = el("button", { className: "primary", type: "button" }, isPlan ? "Approve and build" : "Approve and plan");
   const revise = el("button", { type: "button" }, "Request changes");
   const send = (approve) =>
-    api("POST", `/api/tickets/${it.ticketId}/plan`, { approve, feedback: note.value, checkCommand: cmd.value }).catch(report);
+    api("POST", `/api/tickets/${it.ticketId}/${it.kind}`, { approve, feedback: note.value, ...(cmd && { checkCommand: cmd.value }) }).catch(report);
   approve.onclick = () => send(true);
   revise.onclick = () => send(false);
-  box.append(
-    el("label", { className: "cmd-label" }, el("strong", {}, "Checks"), " run after every build, sandboxed (empty: none)", cmd),
-    note,
-    el("div", { className: "actions" }, approve, revise),
-  );
+  if (cmd) box.append(el("label", { className: "cmd-label" }, el("strong", {}, "Checks"), " run after every build, sandboxed (empty: none)", cmd));
+  box.append(note, el("div", { className: "actions" }, approve, revise));
   return box;
 }
 
@@ -257,7 +256,7 @@ $("new").onsubmit = async (e) => {
   e.preventDefault();
   const f = e.target;
   try {
-    const t = await api("POST", "/api/tickets", { title: f.title.value, prompt: f.prompt.value, model: f.model.value });
+    const t = await api("POST", "/api/tickets", { title: f.title.value, prompt: f.prompt.value, model: f.model.value, specFirst: f.specFirst.checked });
     f.reset();
     tickets.set(t.id, t);
     await select(t.id);
