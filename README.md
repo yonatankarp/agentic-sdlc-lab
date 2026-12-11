@@ -22,7 +22,8 @@ The lessons in [`docs/lessons/`](docs/lessons/) walk through the code line by li
 | [03e](docs/steps/03e-phase-models.md) | Hand-off | A tier and effort per phase (strong, balanced, fast; one table maps tiers to models): a strong model decides (spec, plan), a cheaper one builds in a new session from the approved documents alone; the last fix round escalates | ✅ |
 | [04](docs/steps/04-review.md) | Review | After the checks pass, a reviewer agent with fresh context checks the diff against the spec and plan and writes `review.md`; blocking findings go back to the build (bounded). Fix runs may not edit tests without asking | ✅ |
 | [04b](docs/steps/04b-repos.md) | Repos | Pick the repository per ticket in the UI: git repos found under `REPO_ROOTS`, or a GitHub repo cloned on request; `TARGET_REPO` is optional | ✅ |
-| 05 | Ship | Diff view, PR via `gh`, worktree cleanup; agents in CI | |
+| [05](docs/steps/05-ship.md) | Ship | A diff view; once the review passes, a GitHub repo gets a pull request on its own, any other repo a local merge on your button; a merged or closed PR removes the worktree | ✅ |
+| 05b | CI agents | An agent reviewing or fixing PRs in GitHub Actions | |
 | 06 | Observe | Cost/time/retries per ticket, a small eval set to compare models and prompts | |
 | 07 | Context | The target repo's CLAUDE.md (loaded without its settings), skills, MCP (tickets from an issue tracker) | |
 | 08 | Scale | 2–3 tickets at once; the agent's Bash runs in the step 03 sandbox instead of asking each time | |
@@ -53,6 +54,7 @@ REPO_ROOTS=~/code,~/work npm start # look somewhere else
 | `CHECK_TIMEOUT_MIN` | `15` | Per check run |
 | `MAX_FIX_ROUNDS` | `3` | Fix runs after failing checks, before the ticket waits for you; the last one runs on the plan's model |
 | `TIER_SPEC`, `TIER_PLAN`, `TIER_BUILD`, `TIER_REVIEW` | `strong:high`, `strong:high`, `balanced:medium`, `strong:high` | Default `tier:effort` per phase (tiers: strong, balanced, fast; effort: low, medium, high, xhigh, max). A ticket can override them in the form |
+| `PR_POLL_MIN` | `3` | Minutes between checks for merged or closed pull requests (their worktrees are removed) |
 | `MAX_REVIEW_ROUNDS` | `2` | Fix runs after a review with blocking findings, before the ticket waits for you |
 | `TEST_PATTERNS` | (built in) | Comma-separated regular expressions for test files, matched against the path in the repo; a fix run that changes one asks you |
 | `MODEL_STRONG`, `MODEL_BALANCED`, `MODEL_FAST` | `opus`, `sonnet`, `haiku` | The model each tier runs on: an alias or a full model id |
@@ -76,6 +78,7 @@ src/intent.ts       intent forms (GitHub issue-form YAML): load, check answers, 
 src/store.ts        SQLite (node:sqlite)
 src/worktree.ts     git worktree per ticket; the diff the reviewer reads
 src/repos.ts        which repos can be picked; cloning from GitHub
+src/ship.ts         pull requests, local merges, worktree cleanup
 src/guard.ts        localhost-only request check, API token
 public/             board UI (no framework, no build)
 templates/intent/   the built-in intent forms (Feature, Bug)

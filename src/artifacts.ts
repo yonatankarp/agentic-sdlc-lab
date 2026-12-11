@@ -119,6 +119,18 @@ export const GIT = [
 ];
 
 /**
+ * git as the server runs it in `cwd` (a worktree or a repo): GIT's settings, and hooks off on every OS. Hooks point
+ * at a folder that doesn't exist, inside the repo's .git, where neither the agent (asks) nor a check (sandbox) can
+ * create it. /dev/null would be C:\dev\null on Windows. Off for push and merge too: a repo can set core.hooksPath to
+ * a tracked folder, and then the agent's files are the hooks.
+ */
+export function labGit(cwd: string): (...args: string[]) => string {
+  const run = (args: string[]) => execFileSync("git", [...GIT, ...args], { cwd, encoding: "utf8", stdio: "pipe" });
+  const noHooks = path.resolve(cwd, run(["rev-parse", "--git-common-dir"]).trim(), "lab-no-hooks");
+  return (...args) => run(["-c", `core.hooksPath=${noHooks}`, ...args]);
+}
+
+/**
  * Re-renders the ticket's artifacts from the database into its worktree and commits that folder only
  * (the agent's code stays uncommitted). Returns false when nothing changed.
  */
@@ -139,11 +151,7 @@ export function recordArtifacts(store: Store, ticketId: string, milestone: strin
   };
   for (const [name, text] of Object.entries(files)) if (text !== null) fs.writeFileSync(path.join(dir, name), text);
 
-  const run = (args: string[]) => execFileSync("git", [...GIT, ...args], { cwd: t.worktree, encoding: "utf8", stdio: "pipe" });
-  // Hooks off on every OS: point git at a hooks folder that doesn't exist, inside the repo's .git, where
-  // neither the agent (asks) nor a check (sandbox) can create it. /dev/null would be C:\dev\null on Windows.
-  const noHooks = path.resolve(t.worktree, run(["rev-parse", "--git-common-dir"]).trim(), "lab-no-hooks");
-  const git = (...args: string[]) => run(["-c", `core.hooksPath=${noHooks}`, ...args]);
+  const git = labGit(t.worktree);
   git("add", "--", rel);
   if (!git("status", "--porcelain", "--", rel).trim()) return false;
   // With paths, commit takes only those: whatever else the agent changed or staged stays as it is.

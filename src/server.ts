@@ -17,10 +17,12 @@ import { openStore, type Ticket } from "./store.ts";
 import { TEST_PATTERNS } from "./permissions.ts";
 import { baseRef, cloneGitHub, fetchClone, listRepos, repoRoots, resolveRepo, type RepoSettings } from "./repos.ts";
 import { assertGitRepo, createWorktree, reviewDiff } from "./worktree.ts";
+import { branchOf, createShipper, gh, githubOrigin } from "./ship.ts";
 
 const PORT = Number(process.env.PORT ?? 3457);
 // Statuses that accept a follow-up message (checks_failed: "here's a hint, try again").
-const FINISHED = ["done", "failed", "interrupted", "cancelled", "checks_failed", "review_failed"];
+// pr_open: a follow-up's commits go to the same PR. merged and pr_closed have no worktree any more.
+const FINISHED = ["done", "failed", "interrupted", "cancelled", "checks_failed", "review_failed", "ship_failed", "pr_open"];
 
 // TARGET_REPO is optional: it's added to the repos you can pick, and the form starts on it.
 let targetRepo: string | null = null;
@@ -52,6 +54,8 @@ store.fillRepos((worktree) => {
 });
 const interrupted = store.markInterrupted();
 const events = new EventEmitter();
+/** A ticket's change since it started, without the audit trail: what the reviewer reads and the diff view shows. */
+const changeOf = (t: Ticket) => reviewDiff(t.repo, t.worktree, baseRef(t.repo, repos));
 const runner = createRunner({
   store,
   events,
@@ -65,10 +69,17 @@ const runner = createRunner({
     timeoutMs: Number(process.env.CHECK_TIMEOUT_MIN ?? 15) * 60_000,
   }),
   maxFixRounds: Number(process.env.MAX_FIX_ROUNDS ?? 3),
-  review: { maxRounds: Number(process.env.MAX_REVIEW_ROUNDS ?? 2), diff: (t) => reviewDiff(t.repo, t.worktree, baseRef(t.repo, repos)) },
+  review: { maxRounds: Number(process.env.MAX_REVIEW_ROUNDS ?? 2), diff: changeOf },
+  onDone: (id) => shipper.afterDone(id),
   testPatterns: process.env.TEST_PATTERNS ? process.env.TEST_PATTERNS.split(",").map((p) => new RegExp(p.trim())) : TEST_PATTERNS,
   recordArtifacts: (ticketId, milestone) => recordArtifacts(store, ticketId, milestone),
 });
+
+const shipper = createShipper({ store, events, addItem: runner.addItem, gh, diff: changeOf });
+// Merged or closed PRs free their worktrees: now, then every few minutes.
+const pollPrs = () => shipper.poll().catch((e) => console.error(`Checking pull requests: ${e.message}`));
+void pollPrs();
+setInterval(pollPrs, Number(process.env.PR_POLL_MIN ?? 3) * 60_000).unref();
 
 const PUBLIC = path.join(import.meta.dirname, "..", "public");
 const STATIC: Record<string, [file: string, type: string]> = {
@@ -166,7 +177,22 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
   if (req.method === "GET" && p === "/api/tickets") return send(res, 200, { tickets: store.listTickets() });
   if (req.method === "GET" && (match = m(/^\/api\/tickets\/([\w-]+)$/))) {
     const ticket = ticketOr404(match[1]);
-    return send(res, 200, { ticket, items: store.listItems(ticket.id) });
+    // github: Ship opens a PR (else it merges locally).
+    return send(res, 200, { ticket, items: store.listItems(ticket.id), github: !!githubOrigin(ticket.repo) });
+  }
+  if (req.method === "GET" && (match = m(/^\/api\/tickets\/([\w-]+)\/diff$/))) {
+    const ticket = ticketOr404(match[1]);
+    if (!fs.existsSync(ticket.worktree)) throw new HttpError(410, ticket.prUrl ? `The worktree is removed: see ${ticket.prUrl}` : "The worktree is removed");
+    return send(res, 200, { diff: changeOf(ticket) });
+  }
+  if (req.method === "POST" && (match = m(/^\/api\/tickets\/([\w-]+)\/ship$/))) {
+    const ticket = ticketOr404(match[1]);
+    try {
+      await shipper.ship(ticket.id);
+    } catch (e) {
+      throw new HttpError(409, (e as Error).message);
+    }
+    return send(res, 200, store.getTicket(ticket.id));
   }
 
   if (req.method === "POST" && p === "/api/tickets") {
@@ -200,8 +226,9 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
     } catch (e) {
       throw new HttpError(502, `Could not fetch ${repo} from GitHub: ${(e as Error).message}`);
     }
-    const { branch, worktree } = createWorktree(repo, worktreeRoot, id, title, baseRef(repo, repos));
-    const ticket: Ticket = { id, repo, title, prompt, models: chosen, status: "queued", phase: specFirst ? "spec" : "plan", branch, worktree, sessionId: null, checkCommand: null, costUsd: 0, priorCostUsd: 0, createdAt: Date.now() };
+    const base = baseRef(repo, repos);
+    const { branch, worktree } = createWorktree(repo, worktreeRoot, id, title, base);
+    const ticket: Ticket = { id, repo, baseBranch: branchOf(repo, base), prUrl: null, title, prompt, models: chosen, status: "queued", phase: specFirst ? "spec" : "plan", branch, worktree, sessionId: null, checkCommand: null, costUsd: 0, priorCostUsd: 0, createdAt: Date.now() };
     store.createTicket(ticket);
     runner.addItem(id, { kind: "user", text: prompt, meta: {} });
     runner.record(id, "ticket created");

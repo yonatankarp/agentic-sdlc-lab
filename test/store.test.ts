@@ -27,7 +27,9 @@ test("a step-01 database is migrated in place: old tickets become build phase", 
   assert.equal(store.getTicket("old")!.repo, "", "its repo isn't known until the server fills it in");
   store.fillRepos((worktree) => (worktree === "w" ? "/repos/r" : null));
   assert.equal(store.getTicket("old")!.repo, "/repos/r", "found from its worktree");
+  assert.equal(store.getTicket("old")!.baseBranch, null, "unknown: its PR targets GitHub's default branch");
+  assert.equal(store.getTicket("old")!.prUrl, null);
   openStore(file); // opening again runs nothing twice
   const v = new DatabaseSync(file).prepare("PRAGMA user_version").get() as { user_version: number };
-  assert.equal(v.user_version, 5);
+  assert.equal(v.user_version, 6);
 });

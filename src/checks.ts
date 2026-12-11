@@ -138,7 +138,7 @@ export async function startSandbox(allowedDomains: string[], filesystem?: Filesy
   if (started !== null) await SandboxManager.reset();
   started = null;
   // The dependency check reads the started config (on Windows, to find the helper), so it runs after initialize.
-  const errors = await SandboxManager.initialize(
+  const init = () => SandboxManager.initialize(
     {
       // Loopback for the check's own processes (Gradle's daemon and file locks). Linux ignores it: the
       // check gets its own network namespace, with a loopback of its own.
@@ -149,6 +149,13 @@ export async function startSandbox(allowedDomains: string[], filesystem?: Filesy
     undefined,
     true, // watch macOS's sandbox log, so denials can be named in the output
   ).then(async () => (await SandboxManager.checkDependenciesAsync()).errors, (e: Error) => [e.message]);
+  let errors = await init();
+  // Windows: the first check after an install can create the sandbox account's profile and pass the runtime's
+  // 30s limit (seen on fresh CI machines). Once the profile exists it's quick, so one more try settles it.
+  if (process.platform === "win32" && errors.some((e) => /srt-win .* timed out after/.test(e))) {
+    await SandboxManager.reset();
+    errors = await init();
+  }
   if (!errors.length && !trialPassed) {
     // The check above can pass while every command still fails (seen on Ubuntu 26.04: the namespace setup
     // dies). Run one trivial command now, so the server refuses to start instead of failing every ticket.
