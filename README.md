@@ -24,7 +24,8 @@ The lessons in [`docs/lessons/`](docs/lessons/) walk through the code line by li
 | [04b](docs/steps/04b-repos.md) | Repos | Pick the repository per ticket in the UI: git repos found under `REPO_ROOTS`, or a GitHub repo cloned on request; `TARGET_REPO` is optional | ✅ |
 | [05](docs/steps/05-ship.md) | Ship | A diff view; once the review passes, a GitHub repo gets a pull request on its own, any other repo a local merge on your button; a merged or closed PR removes the worktree | ✅ |
 | 05b | CI agents | An agent reviewing or fixing PRs in GitHub Actions | |
-| 06 | Observe | Cost/time/retries per ticket, a small eval set to compare models and prompts | |
+| [06](docs/steps/06-observe.md) | Observe | A Debug tab per ticket (each agent run's tokens, cost and time; the status timeline; every tool call with its result and how it was allowed; commands and skills), and Markdown in the conversation | ✅ |
+| 06b | Evals | A small eval set to compare models and prompts | |
 | 07 | Context | The target repo's CLAUDE.md (loaded without its settings), skills, MCP (tickets from an issue tracker) | |
 | 08 | Scale | 2–3 tickets at once; the agent's Bash runs in the step 03 sandbox instead of asking each time | |
 
@@ -80,6 +81,6 @@ src/worktree.ts     git worktree per ticket; the diff the reviewer reads
 src/repos.ts        which repos can be picked; cloning from GitHub
 src/ship.ts         pull requests, local merges, worktree cleanup
 src/guard.ts        localhost-only request check, API token
-public/             board UI (no framework, no build)
+public/             board UI (no framework, no build; marked and DOMPurify served from node_modules)
 templates/intent/   the built-in intent forms (Feature, Bug)
 ```

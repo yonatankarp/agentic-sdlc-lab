@@ -119,6 +119,18 @@ export function createRunner(deps: RunnerDeps) {
     if (fresh && !side) store.updateTicket(ticket.id, { priorCostUsd: priorCost });
     const { tier, effort, model } = modelFor(ticket.models, phase, job.fixRound, maxFixRounds);
     const ran = { tier, effort, model }; // on every result and document card: what did this
+    // For the Debug tab: how each tool call was allowed (tools the SDK allows itself, like Read, never ask), and one
+    // item per run, written at its start (what it could use) and again at its end (what it took).
+    const decisions = new Map<string, string>();
+    const decided = (id: string, how: string) => (r: PermissionResult) => (decisions.set(id, r.behavior === "allow" ? how : `${how}: denied`), r);
+    const runId = randomUUID();
+    const runMeta: Record<string, unknown> = {
+      phase,
+      run: side ? `review, round ${job.reviewRound + 1}` : job.fix ? (job.reviewRound ? `fix after review ${job.reviewRound}` : `fix after checks, round ${job.fixRound}`) : phase,
+      fresh,
+      ...ran,
+    };
+    const sessionCostBefore = fresh ? 0 : ticket.costUsd - ticket.priorCostUsd; // total_cost_usd counts the whole session
     let gotResult = false;
     let builtOk = false;
     let failure: string | null = null;
@@ -141,12 +153,12 @@ export function createRunner(deps: RunnerDeps) {
           mcpServers: {},
           // Spec and plan runs end in structured output: the document (and, for the plan, the check command).
           outputFormat: OUTPUT_SCHEMA[phase] && { type: "json_schema", schema: OUTPUT_SCHEMA[phase]! },
-          canUseTool: (tool, input, { signal }) =>
+          canUseTool: (tool, input, { signal, toolUseID }) =>
             job.fix && changesTest(tool, input, ticket.worktree, testPatterns)
-              ? ask(ticket.id, tool, input, signal, "A fix run wants to change a test")
+              ? ask(ticket.id, tool, input, signal, "A fix run wants to change a test").then(decided(toolUseID, "asked you (test change)"))
               : decide(tool, input, ticket.worktree) === "allow"
-                ? Promise.resolve({ behavior: "allow" })
-                : ask(ticket.id, tool, input, signal),
+                ? Promise.resolve({ behavior: "allow" as const }).then(decided(toolUseID, "allowed by rule"))
+                : ask(ticket.id, tool, input, signal).then(decided(toolUseID, "asked you")),
           includePartialMessages: true,
           maxTurns,
           maxBudgetUsd,
@@ -159,12 +171,25 @@ export function createRunner(deps: RunnerDeps) {
           sessionId = msg.session_id;
           store.updateTicket(ticket.id, { sessionId });
         }
+        if (msg.type === "system" && msg.subtype === "init") {
+          Object.assign(runMeta, { sessionId: msg.session_id, tools: msg.tools, skills: msg.skills, slashCommands: msg.slash_commands, mcpServers: (msg.mcp_servers ?? []).map((s) => s.name), sdkModel: msg.model });
+          addItem(ticket.id, { kind: "run", text: String(runMeta.run), meta: runMeta }, runId);
+        }
+        if (msg.type === "result") {
+          const u = msg.usage as any;
+          Object.assign(runMeta, {
+            subtype: msg.subtype, turns: msg.num_turns, durationMs: msg.duration_ms, apiMs: msg.duration_api_ms, costUsd: msg.total_cost_usd - sessionCostBefore,
+            tokens: { input: u?.input_tokens ?? 0, output: u?.output_tokens ?? 0, cacheRead: u?.cache_read_input_tokens ?? 0, cacheWrite: u?.cache_creation_input_tokens ?? 0 },
+          });
+          addItem(ticket.id, { kind: "run", text: String(runMeta.run), meta: runMeta }, runId);
+        }
         const delta = toDelta(msg);
         if (delta) events.emit("delta", { ticketId: ticket.id, ...delta });
         // A spec or plan run that succeeds ends in a document for review, not in "Completed."
         const docReady = msg.type === "result" && msg.subtype === "success" && phase !== "build";
         for (const item of toItems(msg)) {
           if (docReady && item.kind === "result") continue;
+          if (item.kind === "tool_result") item.meta.decision = decisions.get(String(item.meta.toolUseId)) ?? "not asked (the SDK allows it)";
           addItem(ticket.id, item.kind === "result" || item.kind === "error" ? { ...item, meta: { ...item.meta, ...ran } } : item);
         }
         if (msg.type === "result") {
@@ -389,9 +414,18 @@ export function toItems(msg: SDKMessage): NewItem[] {
       else if (block.type === "thinking" && block.thinking) out.push({ kind: "thinking", text: block.thinking, meta: {} });
       // AskUserQuestion shows up as a request item instead, StructuredOutput as the plan.
       else if (block.type === "tool_use" && block.name !== "AskUserQuestion" && block.name !== "StructuredOutput")
-        out.push({ kind: "tool", text: describe(block.name, block.input), meta: { tool: block.name, input: block.input } });
+        out.push({ kind: "tool", text: describe(block.name, block.input), meta: { tool: block.name, input: block.input, toolUseId: block.id } });
     }
     return out;
+  }
+  // What each tool returned (for the Debug tab), cut: a Read of a big file would fill the database.
+  if (msg.type === "user" && Array.isArray(msg.message.content)) {
+    return (msg.message.content as any[])
+      .filter((b) => b.type === "tool_result")
+      .map((b) => {
+        const text = typeof b.content === "string" ? b.content : Array.isArray(b.content) ? b.content.map((c: any) => (c.type === "text" ? c.text : `[${c.type}]`)).join("\n") : "";
+        return { kind: "tool_result" as const, text: text.length > 8000 ? `${text.slice(0, 8000)}\n[cut: ${text.length} characters in all]` : text, meta: { toolUseId: b.tool_use_id, isError: !!b.is_error } };
+      });
   }
   if (msg.type === "result") {
     const meta = { costUsd: msg.total_cost_usd, turns: msg.num_turns };
