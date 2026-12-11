@@ -178,7 +178,8 @@ test("a merge conflict leaves your checkout as it was", async () => {
   git(s.repo, "commit", "-qam", "mine");
   await assert.rejects(s.shipper.ship("t-1"), /The merge stopped.*as it was/s);
   assert.equal(git(s.repo, "status", "--porcelain"), "");
-  assert.equal(fs.readFileSync(path.join(s.repo, "math.js"), "utf8"), "mine\n");
+  // Line endings as git checks files out (core.autocrlf turns them into \r\n on Windows runners).
+  assert.equal(fs.readFileSync(path.join(s.repo, "math.js"), "utf8").replace(/\r\n/g, "\n"), "mine\n");
   assert.equal(s.store.getTicket("t-1")!.status, "done");
   assert.ok(fs.existsSync(s.worktree));
 });
