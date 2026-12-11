@@ -44,7 +44,7 @@ test("intent, plan, verification and approvals are rendered from the database an
   add("check", "ok 1 - add", { command: "node --test", passed: true, exitCode: 0, timedOut: false, durationMs: 1200, fixRound: 1 });
 
   assert.equal(recordArtifacts(store, "t-mxir07j1-650a", "done"), true);
-  assert.equal(path.relative(worktree, dir), "docs/agentic/2026-12-11-fix-add-650a");
+  assert.equal(path.relative(worktree, dir), path.join("docs", "agentic", "2026-12-11-fix-add-650a"));
 
   assert.match(read(dir, "intent.md"), /add\(\) is wrong\.\nFix it, keep it small\./, "your words, verbatim");
   const plan = read(dir, "plan.md");
