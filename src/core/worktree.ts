@@ -36,6 +36,12 @@ export function createWorktree(repo: string, root: string, ticketId: string, tit
   return { branch, worktree: fs.realpathSync.native(dir) };
 }
 
+/** The commit the ticket's branch started from: where it left `baseRef` (the repo's HEAD, or a clone's default branch). */
+export function baseCommit(repo: string, worktree: string, baseRef = "HEAD"): string {
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" }).trim();
+  return git(worktree, "merge-base", "HEAD", git(repo, "rev-parse", baseRef));
+}
+
 /**
  * The ticket's change, for the reviewer: everything in the worktree that differs from where the branch left
  * `base` (the repo's current commit, or a clone's GitHub default branch; committed or not), plus new files, which `git diff` doesn't list. Paths in
@@ -43,7 +49,7 @@ export function createWorktree(repo: string, root: string, ticketId: string, tit
  */
 export function reviewDiff(repo: string, worktree: string, baseRef = "HEAD", max = 150_000, exclude: string[] = []): string {
   const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  const base = git(worktree, "merge-base", "HEAD", git(repo, "rev-parse", baseRef).trim()).trim();
+  const base = baseCommit(repo, worktree, baseRef);
   const skip = exclude.map((p) => `:(exclude)${p}`);
   let diff = git(worktree, "diff", base, "--", ".", ...skip);
   for (const file of git(worktree, "ls-files", "--others", "--exclude-standard", "-z", "--", ".", ...skip).split("\0").filter(Boolean)) {

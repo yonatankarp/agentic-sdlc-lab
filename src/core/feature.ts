@@ -1,4 +1,4 @@
-import type { PermissionResult, SDKMessage, SDKResultSuccess } from "@anthropic-ai/claude-agent-sdk";
+import type { PermissionResult, SdkPluginConfig, SDKMessage, SDKResultSuccess } from "@anthropic-ai/claude-agent-sdk";
 import type { Route } from "./http.ts";
 import type { ModelSettings } from "./models.ts";
 import type { StatusInfo } from "./statuses.ts";
@@ -6,7 +6,7 @@ import type { Item, Store, Ticket } from "./store.ts";
 
 /**
  * A feature plugs into the core: its phases, statuses, permission rules, routes and reactions to what a run does.
- * The core never names a feature; a feature names the core (and, where it builds on one, another feature).
+ * The core never names a feature; a feature names only the core (another feature it reaches through core.feature()).
  * In Kotlin terms: an interface whose every member is optional, like a Ktor plugin's hooks.
  *
  * A feature is created in two steps: its options (settings, fakes in tests), then `(core) => Feature`,
@@ -22,6 +22,8 @@ export interface Feature {
   phases?: PhaseDef[];
   /** What runs after a build succeeds, in feature order (checks, then review); each passes on with next(). */
   afterBuild?: (ctx: StepContext) => void | Promise<void>;
+  /** What it adds to each agent session, built just before the session starts (step 07: the repo's instructions and skills). */
+  session?: (run: Run) => SessionAdds | undefined;
   /** A rule that makes a tool call ask you (with why). The first feature to answer wins; none: the core's rule. */
   decide?: (call: ToolCall) => Decision | undefined;
   /** How a new ticket starts: the first feature to answer wins; none: the request goes straight to the build. */
@@ -40,6 +42,18 @@ export interface Feature {
   start?: () => void;
   /** What other features (and tests) may call. */
   api?: Record<string, (...args: any[]) => any>;
+}
+
+/** Additions to one agent session. Several features' additions are joined in feature order. */
+export interface SessionAdds {
+  /** Text for the system prompt (the session's is empty otherwise). */
+  instructions?: string;
+  /** Local plugins to load: the only way skills reach a session, since no settings are loaded. */
+  plugins?: SdkPluginConfig[];
+  /** The skills the session may use, as `plugin:name`. Unlisted ones (the CLI's own) stay hidden. */
+  skills?: string[];
+  /** Tools added to the phase's own (Skill). */
+  tools?: string[];
 }
 
 /** What happens, as it happens. Handlers run in feature order. */
