@@ -16,5 +16,5 @@ export function createWorktree(repo: string, root: string, ticketId: string): { 
   const branch = `agent/${ticketId}`;
   const dir = path.join(root, ticketId);
   execFileSync("git", ["worktree", "add", "-b", branch, dir, "HEAD"], { cwd: repo, stdio: "pipe" });
-  return { branch, worktree: fs.realpathSync(dir) };
+  return { branch, worktree: fs.realpathSync.native(dir) };
 }

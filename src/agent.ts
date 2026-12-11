@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { EventEmitter } from "node:events";
 import type { Options, PermissionResult, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { decide, TOOLS } from "./permissions.ts";
+import { decide } from "./permissions.ts";
+import { buildPrompt, PHASE_TOOLS, revisePrompt } from "./phases.ts";
 import type { Item, ItemKind, Status, Store } from "./store.ts";
 
 /** Same shape as the SDK's query(), so tests can pass a fake. */
@@ -83,10 +84,14 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd }: R
           cwd: ticket.worktree,
           model: ticket.model,
           resume: job.resume && ticket.sessionId ? ticket.sessionId : undefined,
-          tools: TOOLS,
+          tools: PHASE_TOOLS[ticket.phase],
           permissionMode: "default",
           // No user/project settings: their allow-rules would be checked before canUseTool and skip our gate.
           settingSources: [],
+          // Only the MCP servers we pass (none). Without this the session also gets the account's claude.ai
+          // connectors (mail, drive...): more tools to approve by mistake, and ~60k extra tokens of context.
+          strictMcpConfig: true,
+          mcpServers: {},
           canUseTool: (tool, input, { signal }) =>
             decide(tool, input, ticket.worktree) === "allow"
               ? Promise.resolve({ behavior: "allow" })
@@ -105,17 +110,26 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd }: R
         }
         const delta = toDelta(msg);
         if (delta) events.emit("delta", { ticketId: ticket.id, ...delta });
-        for (const item of toItems(msg)) addItem(ticket.id, item);
+        const planReady = msg.type === "result" && msg.subtype === "success" && ticket.phase === "plan";
+        for (const item of toItems(msg)) if (!(planReady && item.kind === "result")) addItem(ticket.id, item);
         if (msg.type === "result") {
           gotResult = true;
           // total_cost_usd already includes earlier turns of a resumed session, so assign rather than add.
           store.updateTicket(ticket.id, { costUsd: msg.total_cost_usd });
-          setStatus(ticket.id, msg.subtype === "success" ? "done" : "failed");
+          if (planReady) {
+            // The final message is the plan. The run ends here; approving starts a new run that resumes this session.
+            const text = msg.result.trim() || "(The agent returned no plan text.)";
+            addItem(ticket.id, { kind: "plan", text, meta: { state: "pending", costUsd: msg.total_cost_usd, turns: msg.num_turns } });
+            setStatus(ticket.id, "plan_review");
+          } else {
+            setStatus(ticket.id, msg.subtype === "success" ? "done" : "failed");
+          }
         }
       }
       if (!gotResult) failure = "Agent stopped without a result.";
     } catch (err) {
-      failure = err instanceof Error ? err.message : String(err);
+      // After an error result the SDK also throws; the result item already says what went wrong.
+      if (!gotResult) failure = err instanceof Error ? err.message : String(err);
     } finally {
       active = null;
       for (const p of pending.values()) {
@@ -172,7 +186,33 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd }: R
     return true;
   }
 
+  /** The human's verdict on a plan: approve (optionally with a note) or send it back with feedback. */
+  function reviewPlan(ticketId: string, approve: boolean, feedback: string): boolean {
+    const ticket = store.getTicket(ticketId);
+    if (ticket?.status !== "plan_review") return false;
+    setPlanState(ticketId, approve ? "approved" : "changes_requested", feedback);
+    if (approve) {
+      store.updateTicket(ticketId, { phase: "build" });
+      addItem(ticketId, { kind: "user", text: feedback ? `Approved the plan.\n\n${feedback}` : "Approved the plan.", meta: {} });
+      enqueue(ticketId, buildPrompt(feedback), true);
+    } else {
+      addItem(ticketId, { kind: "user", text: feedback, meta: {} });
+      enqueue(ticketId, revisePrompt(feedback), true);
+    }
+    return true;
+  }
+
+  function setPlanState(ticketId: string, state: string, feedback = ""): void {
+    const plan = store.listItems(ticketId).findLast((i) => i.kind === "plan");
+    if (plan) addItem(ticketId, { ...plan, meta: { ...plan.meta, state, feedback } }, plan.id);
+  }
+
   function cancel(ticketId: string): boolean {
+    if (store.getTicket(ticketId)?.status === "plan_review") {
+      setPlanState(ticketId, "cancelled");
+      setStatus(ticketId, "cancelled");
+      return true;
+    }
     if (active?.ticketId === ticketId) {
       active.abort.abort();
       return true;
@@ -184,7 +224,7 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd }: R
     return true;
   }
 
-  return { enqueue, answer, cancel, addItem };
+  return { enqueue, answer, reviewPlan, cancel, addItem };
 }
 
 /** Completed content blocks become stored items. Partial deltas are not stored (see toDelta). */

@@ -1,7 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
 
-export type Status = "queued" | "running" | "needs_input" | "done" | "failed" | "interrupted" | "cancelled";
-export type ItemKind = "user" | "assistant" | "thinking" | "tool" | "request" | "result" | "error";
+export type Status = "queued" | "running" | "needs_input" | "plan_review" | "done" | "failed" | "interrupted" | "cancelled";
+export type ItemKind = "user" | "assistant" | "thinking" | "tool" | "request" | "plan" | "result" | "error";
+/** plan: read-only, ends in a plan for review. build: may change code, ends in done. */
+export type Phase = "plan" | "build";
 
 export interface Ticket {
   id: string;
@@ -9,6 +11,7 @@ export interface Ticket {
   prompt: string;
   model: string;
   status: Status;
+  phase: Phase;
   branch: string;
   worktree: string;
   sessionId: string | null;
@@ -25,38 +28,62 @@ export interface Item {
   ts: number;
 }
 
-export type TicketPatch = Partial<Pick<Ticket, "status" | "sessionId" | "costUsd">>;
+export type TicketPatch = Partial<Pick<Ticket, "status" | "phase" | "sessionId" | "costUsd">>;
 export type Store = ReturnType<typeof openStore>;
 
-const PATCH_COLUMNS = { status: "status", sessionId: "session_id", costUsd: "cost_usd" } as const;
+const PATCH_COLUMNS = { status: "status", phase: "phase", sessionId: "session_id", costUsd: "cost_usd" } as const;
+
+/**
+ * Schema changes, in order. Never edit one that has shipped: add a new one.
+ * PRAGMA user_version records how many have run, like Flyway's history table.
+ */
+const MIGRATIONS = [
+  // 1 (step 01). IF NOT EXISTS because step-01 databases have these tables but no recorded version.
+  `CREATE TABLE IF NOT EXISTS tickets (
+     id TEXT PRIMARY KEY,
+     title TEXT NOT NULL,
+     prompt TEXT NOT NULL,
+     model TEXT NOT NULL,
+     status TEXT NOT NULL,
+     branch TEXT NOT NULL,
+     worktree TEXT NOT NULL,
+     session_id TEXT,
+     cost_usd REAL NOT NULL DEFAULT 0,
+     created_at INTEGER NOT NULL
+   );
+   CREATE TABLE IF NOT EXISTS items (
+     seq INTEGER PRIMARY KEY AUTOINCREMENT,
+     id TEXT NOT NULL UNIQUE,
+     ticket_id TEXT NOT NULL REFERENCES tickets(id),
+     kind TEXT NOT NULL,
+     text TEXT NOT NULL,
+     meta TEXT NOT NULL DEFAULT '{}',
+     ts INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS items_by_ticket ON items(ticket_id, seq);`,
+  // 2 (step 02). Tickets from before the plan gate had no plan: they count as build phase.
+  `ALTER TABLE tickets ADD COLUMN phase TEXT NOT NULL DEFAULT 'build';`,
+];
+
+function migrate(db: DatabaseSync): void {
+  const { user_version } = db.prepare("PRAGMA user_version").get() as { user_version: number };
+  for (let v = user_version; v < MIGRATIONS.length; v++) {
+    db.exec("BEGIN");
+    try {
+      db.exec(MIGRATIONS[v]);
+      db.exec(`PRAGMA user_version = ${v + 1}`);
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+}
 
 export function openStore(file: string) {
   const db = new DatabaseSync(file);
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    CREATE TABLE IF NOT EXISTS tickets (
-      id TEXT PRIMARY KEY,
-      title TEXT NOT NULL,
-      prompt TEXT NOT NULL,
-      model TEXT NOT NULL,
-      status TEXT NOT NULL,
-      branch TEXT NOT NULL,
-      worktree TEXT NOT NULL,
-      session_id TEXT,
-      cost_usd REAL NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS items (
-      seq INTEGER PRIMARY KEY AUTOINCREMENT,
-      id TEXT NOT NULL UNIQUE,
-      ticket_id TEXT NOT NULL REFERENCES tickets(id),
-      kind TEXT NOT NULL,
-      text TEXT NOT NULL,
-      meta TEXT NOT NULL DEFAULT '{}',
-      ts INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS items_by_ticket ON items(ticket_id, seq);
-  `);
+  db.exec("PRAGMA journal_mode = WAL");
+  migrate(db);
 
   const toTicket = (r: any): Ticket => ({
     id: r.id,
@@ -64,6 +91,7 @@ export function openStore(file: string) {
     prompt: r.prompt,
     model: r.model,
     status: r.status,
+    phase: r.phase,
     branch: r.branch,
     worktree: r.worktree,
     sessionId: r.session_id,
@@ -82,9 +110,9 @@ export function openStore(file: string) {
   return {
     createTicket(t: Ticket): void {
       db.prepare(
-        `INSERT INTO tickets (id, title, prompt, model, status, branch, worktree, session_id, cost_usd, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(t.id, t.title, t.prompt, t.model, t.status, t.branch, t.worktree, t.sessionId, t.costUsd, t.createdAt);
+        `INSERT INTO tickets (id, title, prompt, model, status, phase, branch, worktree, session_id, cost_usd, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(t.id, t.title, t.prompt, t.model, t.status, t.phase, t.branch, t.worktree, t.sessionId, t.costUsd, t.createdAt);
     },
 
     getTicket(id: string): Ticket | undefined {
@@ -119,7 +147,7 @@ export function openStore(file: string) {
       return db.prepare(`SELECT * FROM items WHERE ticket_id = ? ORDER BY seq`).all(ticketId).map(toItem);
     },
 
-    /** After a restart nothing is running any more: mark unfinished tickets and their open requests as stale. */
+    /** After a restart nothing is running any more (plan_review is a resting state: nothing runs while you read): mark unfinished tickets and their open requests as stale. */
     markInterrupted(): number {
       db.exec(`UPDATE items SET meta = json_set(meta, '$.state', 'expired')
                WHERE kind = 'request' AND json_extract(meta, '$.state') = 'pending'`);

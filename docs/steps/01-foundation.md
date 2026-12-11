@@ -34,7 +34,7 @@ POST /api/tickets ──► createWorktree (agent/<id> branch, outside the repo)
 
 **Why worktrees.** Each agent gets its own checkout on its own branch. Parallel agents can't trample each other or your working copy, and "accept the work" becomes a normal git merge. The previous demo fell back to running in the repo itself when git was missing, and an agent rewrote the orchestrator's own code. Refusing is the only safe fallback.
 
-**How SDK permissions are layered.** Roughly in order:
+**How SDK permissions are layered.** Roughly in order. (Correction from step 02: before all of these, your login can attach claude.ai connectors, which none of the layers below remove. See [step 02, Decision 3](02-plan-gate.md#decision-3-found-while-testing-the-agent-was-getting-your-claudeai-connectors).)
 1. `tools` decides what exists at all. Here that's Read, Glob, Grep, Edit, Write, Bash and AskUserQuestion. No web, no subagents.
 2. Settings rules (`allow`/`deny` in `settings.json`) and `allowedTools` are checked next. **Anything they allow never reaches your callback.** That's why this step passes `settingSources: []` and no `allowedTools`.
 3. Claude Code's built-in defaults (for example, reads inside the cwd).

@@ -4,6 +4,9 @@ import path from "node:path";
 /** The only tools the agent is offered at all (the SDK `tools` option). Anything else does not exist for it. */
 export const TOOLS = ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "AskUserQuestion"];
 
+/** The planning phase can look but not touch: nothing here writes or runs commands. */
+export const PLAN_TOOLS = ["Read", "Glob", "Grep", "AskUserQuestion"];
+
 /** Which input field holds the path for each file tool. */
 const PATH_FIELD: Record<string, string> = {
   Read: "file_path",
@@ -13,22 +16,35 @@ const PATH_FIELD: Record<string, string> = {
   Grep: "path",
 };
 
+/** Bash commands that run without asking. Exact strings only: see the test for why a prefix or regex is unsafe. */
+const SAFE_BASH = new Set(["git status", "git diff"]);
+
 /**
  * Policy: file tools inside the ticket's worktree run without asking.
  * Everything else (Bash, questions, paths outside the worktree) waits for the human.
  */
 export function decide(tool: string, input: Record<string, unknown>, worktree: string): "allow" | "ask" {
+  if (tool === "Bash") return SAFE_BASH.has(String(input.command).trim()) ? "allow" : "ask";
   const field = PATH_FIELD[tool];
   if (!field) return "ask";
   const p = input[field];
   if (p === undefined && (tool === "Glob" || tool === "Grep")) return "allow"; // defaults to cwd, the worktree
-  return typeof p === "string" && isInside(p, worktree) ? "allow" : "ask";
+  if (typeof p !== "string") return "ask";
+  const rel = relativeInside(p, worktree);
+  // git reads its config (hooks, fsmonitor, pager...) through `.git`: whoever writes there can make `git status` run anything.
+  // Lowercase because macOS file systems are case-insensitive: `.GIT/config` is the same file.
+  return rel !== null && !rel.split(path.sep).some((s) => s.toLowerCase() === ".git") ? "allow" : "ask";
 }
 
 /** True if p (absolute, or relative to root) stays inside root after resolving `..` and symlinks. root must be a realpath. */
 export function isInside(p: string, root: string): boolean {
+  return relativeInside(p, root) !== null;
+}
+
+/** p's path relative to root after resolving `..` and symlinks, or null if it leaves root. */
+function relativeInside(p: string, root: string): string | null {
   const rel = path.relative(root, realpathOfNearest(path.resolve(root, p)));
-  return rel === "" || (rel.split(path.sep)[0] !== ".." && !path.isAbsolute(rel));
+  return rel === "" || (rel.split(path.sep)[0] !== ".." && !path.isAbsolute(rel)) ? rel : null;
 }
 
 /** realpath that also works for files that don't exist yet (Write): resolve the nearest existing ancestor. */
@@ -41,5 +57,5 @@ function realpathOfNearest(p: string): string {
     missing.unshift(path.basename(dir));
     dir = parent;
   }
-  return path.join(fs.realpathSync(dir), ...missing);
+  return path.join(fs.realpathSync.native(dir), ...missing);
 }
