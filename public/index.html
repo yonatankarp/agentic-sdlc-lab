@@ -4,96 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Agentic SDLC Lab</title>
-  <style>
-    :root { --bg: #f6f7f9; --card: #fff; --line: #dde1e6; --text: #1f2328; --muted: #656d76; --accent: #0969da; --warn: #9a6700; --bad: #cf222e; --good: #1a7f37; }
-    @media (prefers-color-scheme: dark) {
-      :root { --bg: #0d1117; --card: #161b22; --line: #30363d; --text: #e6edf3; --muted: #8d96a0; --accent: #4493f8; --warn: #d29922; --bad: #f85149; --good: #3fb950; }
-    }
-    * { box-sizing: border-box; }
-    body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--text); display: flex; height: 100vh; }
-    main { flex: 1; display: flex; flex-direction: column; min-width: 0; padding: 16px; gap: 12px; }
-    header { display: flex; align-items: baseline; gap: 12px; }
-    h1 { font-size: 18px; margin: 0; }
-    #repo { color: var(--muted); font-size: 12px; }
-    form#new { display: grid; grid-template-columns: 1fr 110px auto; gap: 8px; }
-    form#new > #pick, form#new > #fields, form#new > #form-errors, form#new > #models, form#new > #repo-row { grid-column: 1 / -1; }
-    #repo-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-    #repo-row select { min-width: 260px; }
-    #github { display: flex; gap: 6px; }
-    #models summary { cursor: pointer; color: var(--muted); }
-    #model-rows { display: grid; grid-template-columns: max-content 140px 140px; gap: 6px 8px; align-items: center; margin-top: 6px; }
-    #pick { display: flex; flex-wrap: wrap; gap: 6px; }
-    #pick button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
-    #fields { display: flex; flex-direction: column; gap: 10px; max-height: 45vh; overflow-y: auto; }
-    #pick { align-items: center; }
-    #fields .field { display: flex; flex-direction: column; gap: 2px; }
-    #fields .field-label { font-weight: 600; }
-    #fields textarea { min-height: 60px; }
-    #fields textarea[name="prompt"] { min-height: 160px; }
-    #fields textarea.code { font-family: ui-monospace, monospace; }
-    #fields .note { white-space: pre-wrap; }
-    input, textarea, select, button { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
-    button { cursor: pointer; }
-    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-    button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, .card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-    #board { flex: 1; display: grid; grid-template-columns: repeat(5, minmax(150px, 1fr)); gap: 10px; min-height: 0; }
-    .column { background: color-mix(in srgb, var(--line) 35%, transparent); border-radius: 8px; padding: 8px; overflow-y: auto; }
-    .column h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 2px 4px 8px; }
-    .card { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin-bottom: 8px; cursor: pointer; }
-    .card.selected { border-color: var(--accent); }
-    .card .title { font-weight: 600; }
-    .card .sub, .muted { color: var(--muted); font-size: 12px; }
-    .needs { color: var(--warn); }
-    aside { width: min(560px, 45vw); border-left: 1px solid var(--line); background: var(--card); display: flex; flex-direction: column; }
-    aside[hidden] { display: none; }
-    #drawer-head { padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: flex-start; }
-    #drawer-head > div { flex: 1; min-width: 0; }
-    #items { flex: 1; overflow-y: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
-    .item { white-space: pre-wrap; word-break: break-word; border-radius: 6px; padding: 8px 10px; border: 1px solid var(--line); }
-    .item.user { background: color-mix(in srgb, var(--accent) 12%, transparent); align-self: flex-end; max-width: 90%; }
-    .item.thinking { color: var(--muted); font-style: italic; }
-    .item.tool { font-family: ui-monospace, monospace; font-size: 12px; }
-    .item.result { border-color: var(--good); }
-    .item.error { border-color: var(--bad); color: var(--bad); }
-    .item.request { border-color: var(--warn); }
-    .item.plan, .item.spec { border-color: var(--accent); border-width: 2px; }
-    .item.spec textarea, .item.plan textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 8px; min-height: 48px; }
-    .item.plan .cmd-label { display: block; margin-top: 8px; }
-    .item.plan input.cmd { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; font-family: ui-monospace, monospace; }
-    .item.check.pass { border-color: var(--good); }
-    .item.check.fail { border-color: var(--bad); }
-    .item.ship { border-color: var(--good); }
-    #d-diff { padding: 8px 16px; border-bottom: 1px solid var(--line); }
-    #d-diff pre { max-height: 50vh; overflow: auto; font-size: 12px; margin: 6px 0 0; }
-    #d-diff .add { color: var(--good); } #d-diff .del { color: var(--bad); } #d-diff .hunk { color: var(--muted); }
-    #d-pr a { white-space: nowrap; }
-    #tabs { display: flex; gap: 4px; padding: 6px 16px 0; border-bottom: 1px solid var(--line); }
-    #tabs button { border: none; background: none; padding: 6px 10px; border-bottom: 2px solid transparent; color: var(--muted); cursor: pointer; }
-    #tabs button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--text); }
-    #chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-    #chat[hidden], #debug[hidden] { display: none; }
-    #debug { flex: 1; overflow-y: auto; padding: 12px 16px; font-size: 13px; }
-    #debug h3 { font-size: 13px; margin: 16px 0 6px; } #debug h3:first-child { margin-top: 0; }
-    #debug table { border-collapse: collapse; width: 100%; } #debug td, #debug th { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
-    #debug th { color: var(--muted); font-weight: 500; } #debug .num { text-align: right; white-space: nowrap; }
-    #debug pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; margin: 4px 0; max-height: 300px; overflow: auto; }
-    #debug .err { color: var(--bad); } #debug .chips span { display: inline-block; border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; margin: 0 4px 4px 0; }
-    /* Markdown from the agent (sanitized: see md() in app.js). */
-    .md { white-space: normal; } .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
-    .md p, .md ul, .md ol, .md pre, .md blockquote, .md table { margin: 0 0 8px; } .md ul, .md ol { padding-left: 20px; }
-    .md h1, .md h2, .md h3, .md h4 { font-size: 14px; margin: 10px 0 6px; }
-    .md code { font-size: 12px; background: var(--bg); padding: 1px 4px; border-radius: 4px; } .md pre { background: var(--bg); padding: 8px; border-radius: 6px; overflow-x: auto; } .md pre code { padding: 0; }
-    .md blockquote { border-left: 3px solid var(--line); padding-left: 8px; color: var(--muted); }
-    .md table { border-collapse: collapse; } .md td, .md th { border: 1px solid var(--line); padding: 3px 6px; }
-    .item.live { border-style: dashed; }
-    .item pre { margin: 6px 0 0; white-space: pre-wrap; font-size: 12px; }
-    .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-    fieldset { border: 0; padding: 0; margin: 8px 0 0; }
-    legend { font-weight: 600; margin-bottom: 4px; }
-    label.opt { display: block; margin: 2px 0; }
-    form#followup { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
-    form#followup textarea { flex: 1; min-height: 40px; }
-  </style>
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/markdown.css">
+  <link rel="stylesheet" href="/css/new-ticket.css">
+  <link rel="stylesheet" href="/css/board.css">
+  <link rel="stylesheet" href="/css/drawer.css">
+  <link rel="stylesheet" href="/css/approvals.css">
+  <link rel="stylesheet" href="/css/checks.css">
+  <link rel="stylesheet" href="/css/ship.css">
+  <link rel="stylesheet" href="/css/debug.css">
 </head>
 <body>
   <main>
@@ -117,20 +36,17 @@
   <aside id="drawer" hidden aria-label="Ticket details">
     <div id="drawer-head">
       <div><div id="d-title" class="title"></div><div id="d-sub" class="muted"></div></div>
-      <span id="d-pr"></span>
-      <button id="d-ship" type="button" hidden>Ship</button>
+      <span id="d-actions"></span>
       <button id="d-cancel" type="button">Cancel run</button>
       <button id="d-close" type="button" aria-label="Close">✕</button>
     </div>
     <div id="tabs" role="tablist" aria-label="Ticket view">
       <button type="button" role="tab" id="tab-chat" aria-selected="true" aria-controls="chat">Conversation</button>
-      <button type="button" role="tab" id="tab-debug" aria-selected="false" aria-controls="debug">Debug</button>
     </div>
     <div id="chat" role="tabpanel" aria-labelledby="tab-chat">
       <details id="d-diff"><summary>Changes</summary><pre></pre></details>
       <div id="items" aria-live="polite"></div>
     </div>
-    <div id="debug" role="tabpanel" aria-labelledby="tab-debug" hidden></div>
     <form id="followup" aria-label="Follow-up">
       <textarea name="prompt" placeholder="Follow up (resumes the same session)" aria-label="Follow-up message"></textarea>
       <button type="submit">Send</button>
@@ -138,6 +54,6 @@
   </aside>
   <script src="/vendor/marked.js"></script>
   <script src="/vendor/purify.js"></script>
-  <script src="/app.js"></script>
+  <script type="module" src="/js/main.js"></script>
 </body>
 </html>

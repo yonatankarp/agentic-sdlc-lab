@@ -1,0 +1,17 @@
+form#new { display: grid; grid-template-columns: 1fr 110px auto; gap: 8px; }
+form#new > #pick, form#new > #fields, form#new > #form-errors, form#new > #models, form#new > #repo-row { grid-column: 1 / -1; }
+#repo-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#repo-row select { min-width: 260px; }
+#github { display: flex; gap: 6px; }
+#models summary { cursor: pointer; color: var(--muted); }
+#model-rows { display: grid; grid-template-columns: max-content 140px 140px; gap: 6px 8px; align-items: center; margin-top: 6px; }
+#pick { display: flex; flex-wrap: wrap; gap: 6px; }
+#pick button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+#fields { display: flex; flex-direction: column; gap: 10px; max-height: 45vh; overflow-y: auto; }
+#pick { align-items: center; }
+#fields .field { display: flex; flex-direction: column; gap: 2px; }
+#fields .field-label { font-weight: 600; }
+#fields textarea { min-height: 60px; }
+#fields textarea[name="prompt"] { min-height: 160px; }
+#fields textarea.code { font-family: ui-monospace, monospace; }
+#fields .note { white-space: pre-wrap; }
