@@ -42,6 +42,13 @@ jobs:
           sudo sysctl -w kernel.unprivileged_userns_clone=1 || true
           # Fail here, with a clear cause, if the runner still can't make the namespaces.
           bwrap --unshare-pid --unshare-user --cap-drop ALL --ro-bind / / --proc /proc true
+      - name: Temp folder on the work drive (Windows)
+        if: runner.os == 'Windows'
+        # The runners' C: reports itself as a network drive, and the sandbox won't start a command in a working
+        # folder there (per-user drive mappings don't exist under its logon). Checks and tests work in temp.
+        run: |
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
       - name: Sandbox install (Windows, once per machine)
         if: runner.os == 'Windows'
         run: npx @anthropic-ai/sandbox-runtime windows-install --allow-loopback --skip-profile-grant
