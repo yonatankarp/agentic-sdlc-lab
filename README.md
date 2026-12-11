@@ -4,6 +4,10 @@ A kanban board that runs coding agents (via the [Claude Agent SDK](https://code.
 
 Each step is a branch/commit with a write-up in [`docs/steps/`](docs/steps/) explaining what was built, why, and what was deliberately left out.
 
+The lessons in [`docs/lessons/`](docs/lessons/) walk through the code line by line, with Kotlin comparisons:
+
+- [Lesson 3: how `agent.ts` drives the agent](docs/lessons/03-agent-loop.md) (the SDK message stream, the queue, waiting for approvals)
+
 ## Roadmap
 
 | Step | Pipeline stage | Concept | Status |
