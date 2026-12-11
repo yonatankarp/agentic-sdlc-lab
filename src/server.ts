@@ -2,12 +2,13 @@ import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createRunner, type Answer } from "./agent.ts";
 import { planPrompt } from "./phases.ts";
-import { isAllowedRequest } from "./guard.ts";
+import { hasApiToken, isAllowedRequest, loadOrCreateTokenHash } from "./guard.ts";
 import { openStore, type Ticket } from "./store.ts";
 import { assertGitRepo, createWorktree } from "./worktree.ts";
 
@@ -24,6 +25,8 @@ assertGitRepo(repo);
 const dataDir = process.env.DATA_DIR ?? path.join(os.homedir(), ".agentic-sdlc-lab");
 const worktreeRoot = path.join(dataDir, "worktrees");
 fs.mkdirSync(worktreeRoot, { recursive: true });
+const tokenFile = path.join(dataDir, "token-hash");
+const { hash: tokenHash, token: newToken } = loadOrCreateTokenHash(tokenFile);
 
 const store = openStore(path.join(dataDir, "lab.db"));
 const interrupted = store.markInterrupted();
@@ -159,6 +162,10 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
 
 const server = http.createServer(async (req, res) => {
   if (!isAllowedRequest(req.headers, PORT)) return send(res, 403, { error: "Forbidden" });
+  const url = new URL(req.url ?? "/", "http://localhost");
+  if (url.pathname.startsWith("/api/") && !hasApiToken(req.headers, url, tokenHash)) {
+    return send(res, 401, { error: "Missing or wrong token: open the link the server printed on its first start" });
+  }
   try {
     await route(req, res);
   } catch (err) {
@@ -169,7 +176,17 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`Agentic SDLC lab on http://localhost:${PORT}`);
+  if (newToken) {
+    // After #, which browsers never send to a server. Printed once: only its hash is on disk.
+    const link = `http://localhost:${PORT}/#token=${newToken}`;
+    console.log(`Agentic SDLC lab: open this link once, your browser keeps the token:`);
+    console.log(`  ${link}`);
+    // execFile passes the link as one argument, no shell: nothing in it is parsed as shell syntax.
+    // shortcut: `open` is macOS only; use xdg-open on Linux if this ever runs there.
+    if (process.env.OPEN_BROWSER === "1") execFile("open", [link], (err) => err && console.error(`Could not open the browser: ${err.message}`));
+  } else {
+    console.log(`Agentic SDLC lab on http://localhost:${PORT} (lost the token? delete ${tokenFile} and restart)`);
+  }
   console.log(`Target repo: ${repo}`);
   console.log(`Data: ${dataDir}${interrupted ? ` (${interrupted} unfinished ticket(s) marked interrupted)` : ""}`);
 });

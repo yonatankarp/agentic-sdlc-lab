@@ -23,10 +23,19 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+// The server prints http://localhost:PORT/#token=…; keep the token and drop it from the address bar.
+// localStorage is per origin (port included), so a dev server an agent starts on another port can't read it.
+const fromLink = new URLSearchParams(location.hash.slice(1)).get("token");
+if (fromLink) {
+  localStorage.setItem("token", fromLink);
+  history.replaceState(null, "", location.pathname);
+}
+const TOKEN = localStorage.getItem("token") ?? "";
+
 async function api(method, url, body) {
   const res = await fetch(url, {
     method,
-    headers: body ? { "Content-Type": "application/json" } : {},
+    headers: { "X-Lab-Token": TOKEN, ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
@@ -180,7 +189,7 @@ function renderRequest(it) {
 // ---- live updates ----
 
 function connect() {
-  const es = new EventSource("/api/events");
+  const es = new EventSource(`/api/events?token=${encodeURIComponent(TOKEN)}`);
   let reconnecting = false;
   es.onerror = () => (reconnecting = true);
   es.onopen = () => {

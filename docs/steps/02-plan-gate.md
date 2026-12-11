@@ -135,6 +135,8 @@ Add an **"Approve, skip review"** fast path for tiny tickets, without weakening 
 3. Write the test first: a ticket created with `planFirst: false` gets `TOOLS`, never `PLAN_TOOLS`. A ticket created without the field still plans.
 4. Question to answer in the PR description: could the *agent itself* create a ticket that skips planning? Hint: what can an approved Bash command reach, and what does `guard.ts` do with a request that has no `Origin` header?
 
+   Answer it before you read [step 02b](02b-api-token.md): that step is the fix for the gap this question points at.
+
 ## Also in this step: the lesson 2 exercise
 
 `permissions.ts` now allows exactly `git status` and `git diff` without asking. The tests show that `&&`, `;`, `$( )`, `>` and an embedded newline still ask.
