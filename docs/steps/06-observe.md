@@ -19,7 +19,7 @@ You can now see what happened underneath a ticket, and the conversation is easie
 | Tool results (`tool_result` items, cut at 8,000 characters), how each call was allowed, one `run` item per run | `src/agent.ts`: `toItems`, `decisions`, `runMeta` |
 | The status timeline (migration 7, `status_log`), written in the one place statuses change | `src/store.ts`: `updateTicket`, `markInterrupted`, `listStatusLog` |
 | The timeline sent with a ticket; the two libraries served | `src/server.ts` |
-| The tabs, the Debug panel, `md()` | `public/app.js`, `public/index.html` |
+| The tabs, the Debug panel, `md()` | `public/app.js`, `public/index.html` (moved to `public/js/debug.js`, `public/js/markdown.js` and `public/css/` in [06c](06c-slices.md)) |
 
 ## Where the numbers come from
 

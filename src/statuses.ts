@@ -12,6 +12,8 @@ export interface StatusInfo {
   resting: boolean;
   /** Cancel applies (the page shows the button). */
   cancellable: boolean;
+  /** Ship applies: a PR, or a merge into the repo's branch (step 05). */
+  shippable: boolean;
   /** When a run ends here, the audit trail is committed (the milestone is the status name). */
   recorded: boolean;
   /** What a server restart turns it into: the run that was going is gone. */
@@ -21,7 +23,7 @@ export interface StatusInfo {
 export const COLUMNS = ["Queued", "Running", "Needs you", "Done", "Stopped"] as const;
 
 const s = (column: StatusInfo["column"], flags: Partial<Omit<StatusInfo, "column">> = {}): StatusInfo => ({
-  column, followUp: false, resting: false, cancellable: false, recorded: false, ...flags,
+  column, followUp: false, resting: false, cancellable: false, shippable: false, recorded: false, ...flags,
 });
 
 export const STATUSES = {
@@ -34,13 +36,13 @@ export const STATUSES = {
   checks_failed: s("Needs you", { cancellable: true, resting: true, followUp: true, recorded: true }),
   reviewing: s("Running", { cancellable: true, afterRestart: "interrupted" }),
   review_failed: s("Needs you", { cancellable: true, resting: true, followUp: true, recorded: true }),
-  done: s("Done", { followUp: true, recorded: true }),
+  done: s("Done", { followUp: true, recorded: true, shippable: true }),
   failed: s("Stopped", { followUp: true, recorded: true }),
   interrupted: s("Stopped", { followUp: true }),
   cancelled: s("Stopped", { followUp: true, recorded: true }),
   // Step 05: done → shipping → pr_open → merged | pr_closed (GitHub), or done → merged (a local merge).
   shipping: s("Running", { afterRestart: "ship_failed" }), // the work is done: Retry ships it, no agent run needed
-  ship_failed: s("Needs you", { cancellable: true, resting: true, followUp: true }),
+  ship_failed: s("Needs you", { cancellable: true, resting: true, followUp: true, shippable: true }),
   pr_open: s("Done", { followUp: true }), // a follow-up's commits go to the same PR
   merged: s("Done"), // merged and pr_closed: the worktree is gone
   pr_closed: s("Stopped"),
@@ -49,5 +51,5 @@ export const STATUSES = {
 export type Status = keyof typeof STATUSES;
 
 /** The statuses with a property, e.g. statusesWhere("followUp"). */
-export const statusesWhere = (flag: "followUp" | "resting" | "cancellable" | "recorded"): Status[] =>
+export const statusesWhere = (flag: "followUp" | "resting" | "cancellable" | "shippable" | "recorded"): Status[] =>
   (Object.keys(STATUSES) as Status[]).filter((k) => STATUSES[k][flag]);

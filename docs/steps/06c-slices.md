@@ -8,7 +8,7 @@ Nothing new to see. The lab behaves exactly as before. What changed is where the
 
 | Layer | Before | After |
 |---|---|---|
-| Statuses | lists in the store, runner, server and UI | `src/statuses.ts`: one table (column, follow-up allowed, cancellable, recorded, what a restart turns it into); the UI reads it from `GET /api/statuses` |
+| Statuses | lists in the store, runner, server and UI | `src/statuses.ts`: one table (column, follow-up allowed, cancellable, shippable, recorded, what a restart turns it into); the UI reads it from `GET /api/statuses` |
 | HTTP | one `route()` function in `server.ts` with every endpoint | `src/http.ts` (router, `reply`, `found`, `or`, `readJson`) and `src/routes/*.ts`, one per feature; `server.ts` is the composition root |
 | Runner | `agent.ts` ran the SDK session *and* decided what came next | `agent.ts` keeps the session, permissions, cost and items; `src/flow/` holds what happens around a run: `verify.ts` (checks loop), `review.ts` (review loop), `gates.ts` (spec and plan approval), `recorder.ts` (the Debug tab's record) |
 | UI | `public/app.js`, 590 lines, CSS inside `index.html` | `public/js/*.js` ES modules and `public/css/*.css`, one per feature |
@@ -46,7 +46,7 @@ Not zero. These lines are the wiring, and they change on purpose:
 
 - `src/server.ts`: one line in `features` (and wiring, if the feature needs new parts);
 - `public/js/main.js`: one `import`, and `index.html` one `<link>` if it has CSS;
-- `src/store.ts`: a migration, if it stores something new;
+- `src/store.ts`: a migration, the `Ticket` type and its row mapping, if it stores something new on a ticket (a table of its own can live in the feature);
 - `src/statuses.ts`: a row, if it adds a status.
 
 Everything else is the feature's own files. Step 05 (ship), done this way, would have been `src/ship.ts`, `src/routes/ship.ts`, `public/js/ship.js`, `public/css/ship.css`, plus those wiring lines.

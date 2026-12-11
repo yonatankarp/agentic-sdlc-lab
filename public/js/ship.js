@@ -1,17 +1,16 @@
 import { $, api, el, report } from "./dom.js";
 import { registerHead, registerItem, renderHead } from "./drawer.js";
-import { state } from "./state.js";
+import { state, status } from "./state.js";
 
 // Ship: a PR when the repo's origin is on GitHub (the detail's `github`), otherwise a merge into its branch.
 // And the change itself, loaded when opened (a diff can be large), coloured by line.
 
-const SHIPPABLE = ["done", "ship_failed"];
 const prLink = (url, text = url) => (/^https:\/\/github\.com\//.test(url ?? "") ? el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, text) : null);
 
 registerHead((t) => {
   const github = state.detail?.github;
   const nodes = [prLink(t.prUrl, "Pull request ↗")].filter(Boolean);
-  if (!SHIPPABLE.includes(t.status)) return nodes;
+  if (!status(t).shippable) return nodes;
   const ship = el("button", { type: "button" }, github ? (t.status === "ship_failed" ? "Retry pull request" : "Open pull request") : `Merge into ${t.baseBranch ?? "its branch"}`);
   ship.onclick = async () => {
     if (!github && !confirm(`Merge ${t.branch} into ${t.baseBranch} in ${t.repo}? This changes your checkout.`)) return;
