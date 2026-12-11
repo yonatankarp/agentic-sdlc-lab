@@ -39,7 +39,12 @@ You chose: spec as its own stage with its own approval, and optional per ticket,
 
 Mine:
 
-- **The spec prompt forbids implementation details**: no files, functions or libraries. It tells the agent to ask (AskUserQuestion) when scope or edge cases have real options, since "we are finalizing the requirements together".
+- **The spec settles every "what"; the plan settles every "how".** Together they should leave the build nothing to decide, so it can run on a smaller, cheaper model (choosing a model per phase is a later step). So:
+  - The spec prompt asks for *all* behavior decisions, errors and edge cases included, at the requirement level. It leaves out files, functions and libraries: that's not hiding detail, it's putting it where it can be decided, in the plan, after reading the code. It also means you approve requirements without reviewing design, and a rejected plan doesn't reopen them.
+  - It asks you (AskUserQuestion) instead of guessing: a guessed requirement gets built exactly as guessed, and a question now is cheaper than a wrong build plus fix rounds. "Open questions" is only for what you chose to leave open.
+  - The plan prompt calls the plan the hand-off to the builder: files in order, functions, types and test cases by name, nothing left to choose.
+
+  (You asked why the spec forbade implementation details, when the point is to offload the work. The first version of this prompt only said what to leave out; it now also says what must be complete.)
 - **Acceptance criteria are the link between the two documents.** The plan prompt's Verification section now asks which test or check proves each AC. Step 04's reviewer can then check the diff against both: does it do what the spec asked, and is it what the plan said?
 - **Same session from spec to build.** Approving the spec resumes the session with a plan prompt, so the planner has the whole requirements conversation, your answers included, in context. It doesn't need to re-read `spec.md`.
 - **One gate, two documents.** `review(kind, …)` does both: send back → revise in the same phase; approve spec → phase `plan`; approve plan → phase `build` with the check command. In Kotlin terms it is one function over a small sealed set (`"spec" | "plan"`), where the plan branch also carries the command.

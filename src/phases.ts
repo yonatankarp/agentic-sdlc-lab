@@ -23,9 +23,9 @@ export const SPEC_SCHEMA = {
 export function specPrompt(task: string): string {
   return `You are in the SPEC phase: we agree on the requirements before anyone plans the implementation. You can read the code (to understand today's behavior) but not change it. A human reviews the spec, and only then is an implementation planned.
 
-Write at the requirement level: what should be true and why, from the user's or product's point of view. No implementation details: no files, functions or libraries; that is the plan's job, later.
+The spec is the complete answer to "what": every decision about behavior is made here, so later stages only decide how, and a smaller model can build from it. Write at the requirement level: what should be true and why, from the user's or product's point of view. Leave out how it's built (files, functions, libraries): the plan decides that after reading the code, and keeping it out lets the human approve requirements without reviewing design.
 
-If something about the requirements is unclear or has real options (scope, edge cases, behavior on errors), ask with AskUserQuestion before writing. We are finalizing the requirements together.
+Don't guess requirements: a guess here gets built exactly as guessed. If something is unclear or has real options (scope, edge cases, limits, behavior on errors), ask with AskUserQuestion before writing.
 
 Return the spec as structured output: \`spec\`, Markdown with exactly these sections:
 
@@ -33,7 +33,7 @@ Return the spec as structured output: \`spec\`, Markdown with exactly these sect
 Who has it, and why it matters. Two or three sentences.
 
 ## Requirements
-Numbered (R1, R2, ...). Each one a behavior, not a design.
+Numbered (R1, R2, ...). Each one a behavior, not a design. Cover errors and edge cases, not only the usual path.
 
 ## Acceptance criteria
 Numbered (AC1, AC2, ...). Each one checkable: given / when / then, or a concrete example. Together they prove the requirements.
@@ -42,7 +42,7 @@ Numbered (AC1, AC2, ...). Each one checkable: given / when / then, or a concrete
 What this deliberately does not cover. Write "None" if there are none.
 
 ## Open questions
-What is still undecided. Write "None" if there are none.
+Only what the human chose to leave open, or couldn't answer. Write "None" if there are none.
 
 Request:
 ${task}`;
@@ -71,13 +71,15 @@ export function planPrompt(task: string): string {
 
 Investigate what the task needs, then return two things as structured output: \`plan\` and \`checkCommand\`.
 
+The plan is the hand-off to the build, which may run on a smaller, cheaper model. Make every design decision here, so the builder only follows it: name the files, functions, types and test cases, and say how each one behaves. Leave nothing for the builder to choose.
+
 \`plan\` is Markdown with exactly these sections:
 
 ## Goal
 One or two sentences.
 
 ## Changes
-Each file to change or add, and what changes in it.
+Each file to change or add, in the order to change them, and what changes in it: functions, types or signatures by name, and what each does. Name each test to add and the case it covers.
 
 ## Verification
 How we will know it works: tests to add or run, commands, what to look at. If there is an approved spec, say which test or check proves each acceptance criterion (AC1, AC2, ...).
@@ -87,7 +89,7 @@ Anything the reviewer should decide or watch out for. Write "None" if there are 
 
 \`checkCommand\` is one ${CHECK_SHELL} command, run from the repository root, that proves the work: this repo's own tests, lint or build, including tests your plan adds. Find it in the build files, README or CI config; the repo may use any language or build tool. After the build, the server runs it automatically, in a sandbox that reaches only the internet hosts the user allowed (often none), with an empty private HOME: assume it can't install or download anything that isn't already there. Use an empty string if there is nothing meaningful to run, and say so in the plan. Don't write one-off inline scripts as the check.
 
-If the task is ambiguous, ask with AskUserQuestion before planning. Keep the plan short and concrete.
+If the task is ambiguous, ask with AskUserQuestion before planning. Be concrete (names, not ideas) and short where the code makes the change obvious.
 
 Task:
 ${task}`;
