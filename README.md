@@ -10,6 +10,7 @@ Each step is a branch/commit with a write-up in [`docs/steps/`](docs/steps/) exp
 |---|---|---|---|
 | [01](docs/steps/01-foundation.md) | Implement | One agent runs safely: worktree isolation, permission gate, streaming, persistence, crash recovery | ✅ |
 | [02](docs/steps/02-plan-gate.md) | Plan | Agent drafts a plan read-only, a human approves it before any code is written | ✅ |
+| [02b](docs/steps/02b-api-token.md) | Harden | The API needs a startup token, so an agent's `curl localhost` can't drive the board | ✅ |
 | 03 | Verify | Tests/lint run automatically; the agent iterates until green (bounded) | |
 | 04 | Review | A separate reviewer agent with fresh context; findings go back to Implement | |
 | 05 | Ship | Diff view, PR via `gh`, worktree cleanup; agents in CI | |
@@ -23,7 +24,7 @@ Requires Node 24+ and git. The SDK authenticates like Claude Code does: your `cl
 ```bash
 npm install
 TARGET_REPO=/path/to/some/git/repo npm start
-# open http://localhost:3457
+# open the http://localhost:3457/#token=… link it prints
 ```
 
 | Env var | Default | Meaning |
@@ -48,6 +49,6 @@ src/phases.ts       the process: plan (read-only) → approval → build, tools 
 src/permissions.ts  what runs without asking
 src/store.ts        SQLite (node:sqlite)
 src/worktree.ts     git worktree per ticket
-src/guard.ts        localhost-only request check
+src/guard.ts        localhost-only request check, API token
 public/             board UI (no framework, no build)
 ```
