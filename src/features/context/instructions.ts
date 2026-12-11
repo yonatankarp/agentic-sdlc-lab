@@ -51,6 +51,7 @@ export function readInstructions(worktree: string, commit: string): { files: str
     if (body === undefined || body.includes("\0")) return; // not there, or not text: a mention, not an import
     files.push(file);
     const room = MAX_CHARS - size;
+    if (room <= 0) return; // the cap is reached: the rest is left out (the last file kept says where it was cut)
     const kept = body.length > room ? `${body.slice(0, Math.max(room, 0))}\n[Cut here: the instructions are over ${MAX_CHARS} characters.]` : body;
     size += kept.length;
     parts.push(`<file path="${file}">\n${kept.trimEnd()}\n</file>`);

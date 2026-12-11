@@ -5,12 +5,15 @@ import YAML from "yaml";
 import { fileAt } from "./instructions.ts";
 
 const SKILLS_DIR = ".claude/skills";
-/** The front matter a copied skill keeps. Anything else is dropped: `allowed-tools` would run tools without asking you. */
-const KEPT = ["name", "description"];
+/** The front matter a copied skill keeps, besides its name (its folder's). Anything else is dropped: `allowed-tools` would run tools without asking you. */
+const KEPT = ["description"];
 export const PLUGIN = "repo";
 
-/** A SKILL.md with only the kept front matter keys; null if it has no front matter (Claude Code wouldn't load it). */
-export function cleanSkill(text: string): string | null {
+/**
+ * A SKILL.md with only the kept front matter keys, named `name` (its folder's: the session lists it as repo:<that>
+ * however the CLI names plugin skills). null if it has no front matter (Claude Code wouldn't load it).
+ */
+export function cleanSkill(text: string, name: string): string | null {
   const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
   if (!m) return null;
   let meta: unknown;
@@ -20,7 +23,7 @@ export function cleanSkill(text: string): string | null {
     return null;
   }
   if (!meta || typeof meta !== "object") return null;
-  const kept = Object.fromEntries(KEPT.filter((k) => typeof (meta as Record<string, unknown>)[k] === "string").map((k) => [k, (meta as Record<string, unknown>)[k]]));
+  const kept = { ...Object.fromEntries(KEPT.filter((k) => typeof (meta as Record<string, unknown>)[k] === "string").map((k) => [k, (meta as Record<string, unknown>)[k]])), name };
   return `---\n${YAML.stringify(kept)}---\n${m[2]}`;
 }
 
@@ -40,15 +43,16 @@ export function buildSkills(worktree: string, commit: string, dir: string): stri
   const files = listed.split("\0").filter(Boolean);
   for (const file of files.filter((f) => /^\.claude\/skills\/[^/]+\/SKILL\.md$/.test(f))) {
     const folder = path.posix.dirname(file);
-    const skill = cleanSkill(fileAt(worktree, commit, file)?.toString("utf8") ?? "");
+    const name = path.posix.basename(folder);
+    const skill = cleanSkill(fileAt(worktree, commit, file)?.toString("utf8") ?? "", name);
     if (skill === null) continue;
-    const to = path.join(dir, "skills", path.posix.basename(folder));
+    const to = path.join(dir, "skills", name);
     for (const f of files.filter((f) => f.startsWith(`${folder}/`))) {
       const dest = path.join(to, ...path.posix.relative(folder, f).split("/"));
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.writeFileSync(dest, f === file ? skill : (fileAt(worktree, commit, f) ?? ""));
     }
-    names.push(`${PLUGIN}:${(YAML.parse(skill.split("---")[1]) as { name?: string })?.name ?? path.posix.basename(folder)}`);
+    names.push(`${PLUGIN}:${name}`);
   }
   if (!names.length) return fs.rmSync(dir, { recursive: true, force: true }), [];
   fs.mkdirSync(path.join(dir, ".claude-plugin"), { recursive: true });

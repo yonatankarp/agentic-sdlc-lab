@@ -13,7 +13,7 @@ The issue tracker (tickets that come from GitHub issues), the third part of the 
 
 ## What we tested first
 
-The SDK's `settingSources: ["project"]` is documented as the way to load `CLAUDE.md`. A throwaway repo held a `CLAUDE.md` with a secret word, an `@import`, a nested `CLAUDE.md`, a `.claude/settings.json` with an allow rule and a hook that writes a file, and a skill. The cheapest model ran against it in several setups, for about 2 cents in all:
+The SDK's `settingSources: ["project"]` is documented as the way to load `CLAUDE.md`. On this machine (the Claude desktop app installed, with its own settings) it didn't. A throwaway repo held a `CLAUDE.md` with a secret word, an `@import`, a nested `CLAUDE.md`, a `.claude/settings.json` with an allow rule and a hook that writes a file, and a skill. The cheapest model ran against it in several setups, for about 2 cents in all:
 
 | Setup | CLAUDE.md seen? | The repo's hook ran? | Skill loaded? |
 |---|---|---|---|
@@ -36,7 +36,7 @@ So the lab keeps `settingSources: []` and reads the files itself.
 src/features/context/
   index.ts          the feature: for each session, the instructions and a plugin with the skills
   instructions.ts   CLAUDE.md and its @imports at a commit, inside the repo only
-  skills.ts         the skills at a commit, copied into a plugin with their front matter cut to name and description
+  skills.ts         the skills at a commit, copied into a plugin: front matter cut to description, named after the folder
 src/core/feature.ts  Feature.session(run) → SessionAdds: what a feature adds to a session
 src/core/runner.ts   joins the features' additions into the SDK options
 src/core/worktree.ts baseCommit(): where the ticket's branch started (reviewDiff uses it too)
@@ -62,7 +62,7 @@ The system prompt says where the text comes from and that the task comes first: 
 
 `buildSkills(worktree, commit, dir)` lists `.claude/skills/` at the base commit with `git ls-tree` and writes each skill into `<data>/context/<ticket>/skills/`, with a `plugin.json` that names the plugin `repo`. The session lists the skills as `repo:<name>`.
 
-- A `SKILL.md`'s front matter is parsed (the `yaml` package the intent forms use) and written back with **only `name` and `description`**. It's an allow-list, not a deny-list: `allowed-tools`, `hooks`, `model` and any key a later Claude Code adds are dropped. A skill without front matter, or with front matter that doesn't parse, is skipped, as Claude Code would skip it.
+- A `SKILL.md`'s front matter is parsed (the `yaml` package the intent forms use) and written back with **only `description`, and `name` set to the skill's folder name**. The folder name is what the session lists (`repo:<folder>`), whichever name the CLI would use, so a skill whose `name` differs from its folder can't drop out of the allow-list without a word. It's an allow-list, not a deny-list: `allowed-tools`, `hooks`, `model` and any key a later Claude Code adds are dropped. A skill without front matter, or with front matter that doesn't parse, is skipped, as Claude Code would skip it.
 - The skill's other files (scripts, references) are copied as they are. Running a script still goes through Bash, so it asks.
 - The SDK's `skills` option lists only the repo's skills. Claude Code's own bundled skills (`update-config`, `schedule`, …) still show in the run's list in Debug. But the Skill tool refuses them: a live test asked for `update-config` and got "not listed for this session".
 - The copy is rebuilt before every run and removed when the run ends.
@@ -84,6 +84,7 @@ Step 01 found that settings' allow rules skip `canUseTool`. With this SDK versio
 ## Try it yourself
 
 1. Add a `CLAUDE.md` to one of your repos with one rule the agent wouldn't guess (say, a commit-message format), and run a ticket. Where in Debug can you see that the rule reached the agent, and where can't you?
-2. Write a skill with `allowed-tools: Bash` and look at the copy in `<data>/context/<ticket>/skills/` while a run is going. Then remove `"name"` from `KEPT` in `skills.ts` and run the tests: what breaks, and why does a skill's name matter to the session?
+2. Write a skill with `allowed-tools: Bash` and look at the copy in `<data>/context/<ticket>/skills/` while a run is going. Then make `buildSkills` list the front matter's `name` instead of the folder's, and give a skill a `name` that differs from its folder. Does the agent still see it? Which SDK option decides?
 3. Put `@../../../../etc/hosts` in a `CLAUDE.md`. Which line of `instructions.ts` refuses it? What would git itself say if that line weren't there?
 4. Why does `context` read from the base commit and not from `ticket.worktree`? Describe a ticket where reading the worktree would let the agent change what the reviewer checks.
+5. Step 07 added one member to the core's contract, `session()`. Name another feature that could use it without touching `src/core/` (a house style note per repo, a list of forbidden commands in the prompt…), and say what it would return.
