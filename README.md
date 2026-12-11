@@ -10,7 +10,7 @@ Each step is a branch/commit with a write-up in [`docs/steps/`](docs/steps/) exp
 |---|---|---|---|
 | [01](docs/steps/01-foundation.md) | Implement | One agent runs safely: worktree isolation, permission gate, streaming, persistence, crash recovery | ✅ |
 | [02](docs/steps/02-plan-gate.md) | Plan | Agent drafts a plan read-only, a human approves it before any code is written | ✅ |
-| [02b](docs/steps/02b-api-token.md) | Harden | The API needs a startup token, so an agent's `curl localhost` can't drive the board | ✅ |
+| [02b](docs/steps/02b-api-token.md) | Harden | The API needs a token, so an agent's `curl localhost` can't drive the board | ✅ |
 | 03 | Verify | Tests/lint run automatically; the agent iterates until green (bounded) | |
 | 04 | Review | A separate reviewer agent with fresh context; findings go back to Implement | |
 | 05 | Ship | Diff view, PR via `gh`, worktree cleanup; agents in CI | |
@@ -24,13 +24,13 @@ Requires Node 24+ and git. The SDK authenticates like Claude Code does: your `cl
 ```bash
 npm install
 TARGET_REPO=/path/to/some/git/repo npm start
-# open the http://localhost:3457/#token=… link it prints
+# first start: open the http://localhost:3457/#token=… link it prints (once; your browser keeps it)
 ```
 
 | Env var | Default | Meaning |
 |---|---|---|
 | `TARGET_REPO` | (required) | Git repo the agents work on. Each ticket gets its own branch and worktree; the repo's checkout is never touched. |
-| `DATA_DIR` | `~/.agentic-sdlc-lab` | SQLite database and worktrees |
+| `DATA_DIR` | `~/.agentic-sdlc-lab` | SQLite database, worktrees, the API token's hash |
 | `PORT` | `3457` | Bound to 127.0.0.1 only |
 | `MAX_TURNS` | `30` | Per run (planning, each revision and the build are separate runs) |
 | `MAX_BUDGET_USD` | `1` | Per run; the SDK stops the agent past this |

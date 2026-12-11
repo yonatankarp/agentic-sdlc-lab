@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hasApiToken, isAllowedRequest } from "../src/guard.ts";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { hasApiToken, isAllowedRequest, loadOrCreateTokenHash } from "../src/guard.ts";
 
 test("same-origin browser and curl are allowed", () => {
   assert.ok(isAllowedRequest({ host: "localhost:3457", origin: "http://localhost:3457" }, 3457));
@@ -14,14 +17,28 @@ test("other websites and DNS rebinding are blocked", () => {
   assert.ok(!isAllowedRequest({}, 3457));
 });
 
-test("the API needs the startup token", () => {
-  const token = "s3cret-token";
+test("the token is made once, only its hash is saved, and the API needs it", () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "lab-token-")), "token-hash");
+  const first = loadOrCreateTokenHash(file);
+  const token = first.token!;
+  assert.ok(token.length >= 43, "32 random bytes");
+  assert.ok(!fs.readFileSync(file, "utf8").includes(token), "the file holds the hash, not the token");
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+
+  const again = loadOrCreateTokenHash(file);
+  assert.equal(again.token, undefined, "no new link on later starts");
+  assert.deepEqual(again.hash, first.hash);
+
   const url = (p: string) => new URL(p, "http://localhost");
-  assert.ok(hasApiToken({ "x-lab-token": token }, url("/api/tickets"), token), "header");
-  assert.ok(hasApiToken({}, url(`/api/events?token=${token}`), token), "query, event stream only");
-  assert.ok(!hasApiToken({}, url(`/api/tickets?token=${token}`), token), "query on other routes");
-  assert.ok(!hasApiToken({}, url("/api/tickets"), token), "missing");
-  assert.ok(!hasApiToken({ "x-lab-token": "wrong" }, url("/api/tickets"), token), "wrong, different length");
-  assert.ok(!hasApiToken({ "x-lab-token": "s3cret-tokeN" }, url("/api/tickets"), token), "wrong, same length");
-  assert.ok(!hasApiToken({ "x-lab-token": "" }, url("/api/tickets"), token), "empty");
+  const ok = (headers: Record<string, string>, p: string) => hasApiToken(headers, url(p), again.hash);
+  assert.ok(ok({ "x-lab-token": token }, "/api/tickets"), "header");
+  assert.ok(ok({}, `/api/events?token=${token}`), "query, event stream only");
+  assert.ok(!ok({}, `/api/tickets?token=${token}`), "query on other routes");
+  assert.ok(!ok({}, "/api/tickets"), "missing");
+  assert.ok(!ok({ "x-lab-token": "" }, "/api/tickets"), "empty");
+  assert.ok(!ok({ "x-lab-token": token.slice(0, -1) + (token.endsWith("A") ? "B" : "A") }, "/api/tickets"), "one char off");
+  assert.ok(!ok({ "x-lab-token": fs.readFileSync(file, "utf8").trim() }, "/api/tickets"), "the hash itself is not a token");
+
+  fs.writeFileSync(file, "garbage");
+  assert.throws(() => loadOrCreateTokenHash(file), /delete it/);
 });

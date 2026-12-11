@@ -1,5 +1,6 @@
 import type { IncomingHttpHeaders } from "node:http";
-import { timingSafeEqual } from "node:crypto";
+import fs from "node:fs";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
 /**
  * This server can approve shell commands, so only the local browser tab may talk to it.
@@ -15,16 +16,31 @@ export function isAllowedRequest(headers: IncomingHttpHeaders, port: number): bo
 }
 
 /**
- * Every /api call must carry the token the server printed at startup. An agent's approved
- * `curl localhost:…` passes isAllowedRequest, but it doesn't have the token: it lives only in
- * this process's memory and in your browser tab.
+ * The API token is made once and only its SHA-256 is kept, in `file`. The token itself lives in
+ * your browser. So an agent that reads the file (one approved `cat`) still can't call the API.
+ * A plain hash is enough: the token is 32 random bytes, there is nothing to guess.
+ * `token` is returned only when the file was just created: show it to the user once.
+ */
+export function loadOrCreateTokenHash(file: string): { hash: Buffer; token?: string } {
+  if (!fs.existsSync(file)) {
+    const token = randomBytes(32).toString("base64url");
+    fs.writeFileSync(file, sha256(token).toString("hex") + "\n", { mode: 0o600, flag: "wx" });
+    return { hash: sha256(token), token };
+  }
+  const hash = Buffer.from(fs.readFileSync(file, "utf8").trim(), "hex");
+  if (hash.length !== 32) throw new Error(`${file} is not a token hash: delete it and restart for a new link`);
+  return { hash };
+}
+
+/**
+ * Every /api call must carry the token. An agent's approved `curl localhost:…` passes
+ * isAllowedRequest, but it doesn't have the token.
  * EventSource can't set headers, so the event stream alone may pass it as ?token=.
  */
-export function hasApiToken(headers: IncomingHttpHeaders, url: URL, token: string): boolean {
+export function hasApiToken(headers: IncomingHttpHeaders, url: URL, hash: Buffer): boolean {
   const header = headers["x-lab-token"];
   const given = typeof header === "string" ? header : url.pathname === "/api/events" ? url.searchParams.get("token") : null;
-  if (!given) return false;
-  const a = Buffer.from(given);
-  const b = Buffer.from(token);
-  return a.length === b.length && timingSafeEqual(a, b); // equal lengths: timingSafeEqual throws otherwise
+  return !!given && timingSafeEqual(sha256(given), hash); // both 32 bytes, whatever was sent
 }
+
+const sha256 = (s: string) => createHash("sha256").update(s).digest();

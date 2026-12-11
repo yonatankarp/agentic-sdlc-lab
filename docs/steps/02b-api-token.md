@@ -16,17 +16,20 @@ the agent has just created a ticket of its own. With step 02's plan gate it coul
 
 ## The fix
 
-The server makes a random token when it starts and prints a link that carries it:
+On its first start the server makes a random token, saves only the token's SHA-256 in `~/.agentic-sdlc-lab/token-hash`, and prints a link that carries the token itself:
 
 ```
-Agentic SDLC lab on http://localhost:3457/#token=Ogvi…Abe0
+Agentic SDLC lab: open this link once, your browser keeps the token:
+  http://localhost:3457/#token=Ogvi…Abe0
 ```
+
+Later starts load the hash and print the plain address. The tab you opened keeps working across restarts. Lost the token (new browser, cleared storage)? Delete `token-hash` and restart for a new link.
 
 Every `/api/` request must send that token in an `X-Lab-Token` header; without it the server answers 401. The page and `app.js` stay public: they hold no secret.
 
 | Piece | Where |
 |---|---|
-| Make the token: 32 random bytes | `src/server.ts`, `TOKEN` |
+| Make the token once, keep only its hash | `src/guard.ts`, `loadOrCreateTokenHash` |
 | Check it on every `/api/` request | `src/guard.ts`, `hasApiToken` |
 | Read it from the link, keep it, send it | `public/app.js`, top of the file |
 
@@ -38,8 +41,8 @@ This is how Jupyter protects its notebook server, which has the same problem: a 
 
 The agent runs as your user, on your machine, so "it can't reach the server" is not an option. The question is where the token is:
 
-- **In the server's memory**, made fresh at each start. It is never written to a file or put in an environment variable, which the agent's process would inherit.
-- **In the terminal where you started the server.** The agent can't read your terminal. Redirecting the server's output to a file (`npm start > lab.log`) does put the token on disk, where an approved `cat` can read it.
+- **Not on disk.** `token-hash` holds a hash, and you can't get a token back from its hash. An approved `cat ~/.agentic-sdlc-lab/token-hash` gives the agent nothing it can send. The token is never put in an environment variable either, which the agent's process would inherit.
+- **In the terminal, once, on the first start.** The agent can't read your terminal. Redirecting that first start's output to a file (`npm start > lab.log`) does put the token on disk, where an approved `cat` can read it.
 - **In your browser's `localStorage` for `http://localhost:3457`.** Storage is per origin, and the port is part of the origin. A dev server the agent starts on `localhost:5173` can't read it.
 - **Not in the page.** A `curl localhost:3457/` gets the HTML and `app.js`, neither of which contains it.
 
@@ -51,13 +54,26 @@ It is after `#` in the link because browsers never send the fragment to a server
 
 **`?token=` on the event stream only.** `EventSource` can't set headers. So `/api/events` also accepts the token as a query parameter, and no other route does: a token in a URL ends up in more places (history, proxies, logs) than one in a header.
 
-**Constant-time compare.** `timingSafeEqual` takes the same time however many leading characters match. Over a local socket a timing attack is far-fetched, but the right call costs one line. It throws when the lengths differ, hence the length check first.
+**Save the hash, not the token.** The first version made a new token at every start and kept it only in memory, so the link changed every run. Three ways to make it stay the same:
 
-**New token each start, not a file.** Saving it in `~/.agentic-sdlc-lab/token` would survive restarts. But then `cat` of one file gives it away, and that's exactly the approved-command trick this step stops. The cost: after a server restart, the open tab gets 401 until you open the new link.
+| Option | What the agent can do |
+|---|---|
+| Save the token in a file | One approved `cat` gives it the token: the trick this step is meant to stop. |
+| Set it yourself in an environment variable | The agent's process inherits the server's environment, so `echo $LAB_TOKEN` shows it. |
+| **Save only its hash** (chosen) | Reading the file gives nothing usable. To get in, the agent would have to replace the file and restart the server: two unusual commands to approve. |
+
+It's how a database stores password hashes rather than passwords; in Kotlin terms, the file holds what a `PasswordEncoder` stores. Password hashes are slow on purpose (bcrypt, argon2) because people pick guessable passwords. This token is 32 random bytes, nothing to guess, so a plain SHA-256 is enough.
+
+**Constant-time compare.** The server hashes what the request sent and compares it to the saved hash with `timingSafeEqual`, which takes the same time however many leading bytes match. Over a local socket a timing attack is far-fetched, but the right call costs one line. Both sides are 32-byte hashes whatever was sent, so the lengths always match (`timingSafeEqual` throws when they don't).
+
+**The file is created with `wx` and mode `600`.** `wx` fails if the file appeared in the meantime, instead of overwriting it. `600` keeps other users on the Mac out; it does nothing against the agent, which runs as you.
 
 ## What it doesn't stop
 
-- An approved command that reads the browser's profile files from disk, or that attaches a debugger to the server process. Both need you to approve something unusual. The token makes the attack need a much more visible command, not an impossible one.
+- An approved command that reads the browser's profile files from disk, or that attaches a debugger to the server process.
+- An approved write to `token-hash` (a hash of the agent's own token) followed by a server restart.
+
+All of these need you to approve something unusual. The token makes the attack need a much more visible command, not an impossible one.
 - It's one more layer, not a replacement: the permission gate from step 01 is still what decides what the agent can run.
 
 ## Try it
@@ -70,12 +86,12 @@ TARGET_REPO=/path/to/repo npm start
 curl -s localhost:3457/api/tickets
 ```
 
-The second gets `401`. Open the printed link and the board works. Restart the server, reload the tab, and you get the "stale token" message until you open the new link.
+The second gets `401`. Open the printed link and the board works. Restart the server and reload the tab: it still works, and no link is printed. Delete `~/.agentic-sdlc-lab/token-hash`, restart, and the tab gets `401` until you open the new link.
 
 ## Exercise
 
 The server prints the link, but you still copy it by hand. On macOS, `open <url>` opens it in your default browser.
 
-1. Add `OPEN_BROWSER=1`: when it is set, the server runs `open` on the link after `listen`.
+1. Add `OPEN_BROWSER=1`: when it is set and a new token was just made, the server runs `open` on the link after `listen`.
 2. Use `execFile`, not `exec`, and say in the PR description why that matters even though the URL is ours. Hint: what does a shell do with `#` and `&`?
 3. Question: does running `open` change where the token can be seen? Think about which process gets it as an argument and who can list processes.

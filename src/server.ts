@@ -2,20 +2,18 @@ import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createRunner, type Answer } from "./agent.ts";
 import { planPrompt } from "./phases.ts";
-import { hasApiToken, isAllowedRequest } from "./guard.ts";
+import { hasApiToken, isAllowedRequest, loadOrCreateTokenHash } from "./guard.ts";
 import { openStore, type Ticket } from "./store.ts";
 import { assertGitRepo, createWorktree } from "./worktree.ts";
 
 const PORT = Number(process.env.PORT ?? 3457);
 const MODELS = ["haiku", "sonnet", "opus"];
 const FINISHED = ["done", "failed", "interrupted", "cancelled"];
-// New on every start and never written to disk or env, so an agent process can't read it.
-const TOKEN = randomBytes(32).toString("base64url");
 
 if (!process.env.TARGET_REPO) {
   console.error("Set TARGET_REPO to the git repository the agents should work on.");
@@ -26,6 +24,8 @@ assertGitRepo(repo);
 const dataDir = process.env.DATA_DIR ?? path.join(os.homedir(), ".agentic-sdlc-lab");
 const worktreeRoot = path.join(dataDir, "worktrees");
 fs.mkdirSync(worktreeRoot, { recursive: true });
+const tokenFile = path.join(dataDir, "token-hash");
+const { hash: tokenHash, token: newToken } = loadOrCreateTokenHash(tokenFile);
 
 const store = openStore(path.join(dataDir, "lab.db"));
 const interrupted = store.markInterrupted();
@@ -162,8 +162,8 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
 const server = http.createServer(async (req, res) => {
   if (!isAllowedRequest(req.headers, PORT)) return send(res, 403, { error: "Forbidden" });
   const url = new URL(req.url ?? "/", "http://localhost");
-  if (url.pathname.startsWith("/api/") && !hasApiToken(req.headers, url, TOKEN)) {
-    return send(res, 401, { error: "Missing or stale token: open the link the server printed at startup" });
+  if (url.pathname.startsWith("/api/") && !hasApiToken(req.headers, url, tokenHash)) {
+    return send(res, 401, { error: "Missing or wrong token: open the link the server printed on its first start" });
   }
   try {
     await route(req, res);
@@ -175,8 +175,13 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, "127.0.0.1", () => {
-  // The token goes after #, which browsers never send to a server, so it stays out of request logs.
-  console.log(`Agentic SDLC lab on http://localhost:${PORT}/#token=${TOKEN}`);
+  if (newToken) {
+    // After #, which browsers never send to a server. Printed once: only its hash is on disk.
+    console.log(`Agentic SDLC lab: open this link once, your browser keeps the token:`);
+    console.log(`  http://localhost:${PORT}/#token=${newToken}`);
+  } else {
+    console.log(`Agentic SDLC lab on http://localhost:${PORT} (lost the token? delete ${tokenFile} and restart)`);
+  }
   console.log(`Target repo: ${repo}`);
   console.log(`Data: ${dataDir}${interrupted ? ` (${interrupted} unfinished ticket(s) marked interrupted)` : ""}`);
 });
