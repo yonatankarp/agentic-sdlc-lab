@@ -38,6 +38,8 @@ export interface RunnerDeps {
   review?: { maxRounds: number; diff: (ticket: Ticket) => string };
   /** Files a fix run may change only with your approval (see permissions.ts). */
   testPatterns?: RegExp[];
+  /** A run ended done and was recorded (step 05: the shipper opens a PR). */
+  onDone?: (ticketId: string) => void;
 }
 
 interface Job {
@@ -212,6 +214,7 @@ export function createRunner(deps: RunnerDeps) {
       }
       const status = store.getTicket(ticket.id)!.status;
       if (RECORDED.includes(status)) record(ticket.id, status.replace("_", " "));
+      if (status === "done") deps.onDone?.(ticket.id); // after the audit commit, before the next job: see ship.ts
       pump();
     }
   }
@@ -353,7 +356,7 @@ export function createRunner(deps: RunnerDeps) {
   function cancel(ticketId: string): boolean {
     const status = store.getTicket(ticketId)?.status;
     // Resting states: nothing runs, so there's nothing to abort.
-    if (status === "spec_review" || status === "plan_review" || status === "checks_failed" || status === "review_failed") {
+    if (status === "spec_review" || status === "plan_review" || status === "checks_failed" || status === "review_failed" || status === "ship_failed") {
       if (status === "spec_review" || status === "plan_review") setDocState(ticketId, status === "spec_review" ? "spec" : "plan", "cancelled");
       setStatus(ticketId, "cancelled");
       record(ticketId, "cancelled");

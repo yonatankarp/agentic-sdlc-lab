@@ -3,13 +3,18 @@
 
 const COLUMNS = [
   ["Queued", ["queued"]],
-  ["Running", ["running", "checking", "reviewing"]],
-  ["Needs you", ["needs_input", "spec_review", "plan_review", "checks_failed", "review_failed"]],
-  ["Done", ["done"]],
-  ["Stopped", ["failed", "interrupted", "cancelled"]],
+  ["Running", ["running", "checking", "reviewing", "shipping"]],
+  ["Needs you", ["needs_input", "spec_review", "plan_review", "checks_failed", "review_failed", "ship_failed"]],
+  ["Done", ["done", "pr_open", "merged"]],
+  ["Stopped", ["failed", "interrupted", "cancelled", "pr_closed"]],
 ];
-const CLOSED = ["done", "failed", "interrupted", "cancelled"];
-const FINISHED = [...CLOSED, "checks_failed", "review_failed"]; // nothing running: a follow-up message can start a new run
+const CLOSED = ["done", "failed", "interrupted", "cancelled", "shipping", "pr_open", "merged", "pr_closed"]; // nothing to cancel
+// Nothing running and a worktree to work in: a follow-up message can start a new run (on pr_open, it updates the PR).
+const FINISHED = ["done", "failed", "interrupted", "cancelled", "checks_failed", "review_failed", "ship_failed", "pr_open"];
+const SHIPPABLE = ["done", "ship_failed"];
+const github = new Map(); // ticket id → its repo's origin is on GitHub (Ship opens a PR; otherwise it merges locally)
+// Only GitHub PR links become links: the URL comes from gh, but the page treats anything stored as untrusted.
+const prLink = (url, text = url) => (/^https:\/\/github\.com\//.test(url ?? "") ? el("a", { href: url, target: "_blank", rel: "noopener" }, text) : null);
 
 const tickets = new Map();
 let selectedId = null;
@@ -86,7 +91,9 @@ async function select(id) {
   live = null;
   const data = await api("GET", `/api/tickets/${id}`);
   tickets.set(id, data.ticket);
+  github.set(id, data.github);
   items = data.items;
+  $("d-diff").open = false;
   $("drawer").hidden = false;
   renderBoard();
   renderHead();
@@ -99,6 +106,10 @@ function renderHead() {
   $("d-title").textContent = t.title;
   $("d-sub").textContent = `${t.repo} · ${t.phase} · ${t.status} · ${t.models[t.phase].tier} (${t.models[t.phase].model}) · ${t.branch} · ${money(t.costUsd)}`;
   $("d-cancel").hidden = CLOSED.includes(t.status);
+  $("d-pr").replaceChildren(...[prLink(t.prUrl, "Pull request ↗")].filter(Boolean));
+  const ship = $("d-ship");
+  ship.hidden = !SHIPPABLE.includes(t.status);
+  ship.textContent = github.get(t.id) ? (t.status === "ship_failed" ? "Retry pull request" : "Open pull request") : `Merge into ${t.baseBranch ?? "its branch"}`;
   const finished = FINISHED.includes(t.status);
   for (const c of $("followup").elements) c.disabled = !finished;
 }
@@ -121,6 +132,7 @@ function renderItem(it) {
   if (it.kind === "spec" || it.kind === "plan") return renderDoc(it);
   if (it.kind === "check") return renderCheck(it);
   if (it.kind === "review") return renderReview(it);
+  if (it.kind === "ship") return el("div", { className: "item ship" }, it.text, ...(it.meta.url ? [" ", prLink(it.meta.url) ?? it.meta.url] : []));
   const ran = it.meta.model ? ` · ${it.meta.tier} (${it.meta.effort}), ${it.meta.model}` : "";
   const suffix = it.kind === "result" || it.kind === "error" ? `\n\n${money(it.meta.costUsd)} · ${it.meta.turns ?? "?"} turns${ran}` : "";
   return el("div", { className: `item ${it.kind}` }, it.text + suffix);
@@ -367,6 +379,32 @@ $("followup").onsubmit = async (e) => {
 };
 
 $("d-cancel").onclick = () => api("POST", `/api/tickets/${selectedId}/cancel`).catch(report);
+$("d-ship").onclick = async () => {
+  const t = tickets.get(selectedId);
+  if (!github.get(t.id) && !confirm(`Merge ${t.branch} into ${t.baseBranch} in ${t.repo}? This changes your checkout.`)) return;
+  $("d-ship").disabled = true;
+  try {
+    tickets.set(t.id, await api("POST", `/api/tickets/${t.id}/ship`));
+    renderHead();
+  } catch (err) {
+    report(err);
+  } finally {
+    $("d-ship").disabled = false;
+  }
+};
+
+// ---- the change: loaded when opened (a diff can be large), coloured by line ----
+$("d-diff").ontoggle = async () => {
+  const box = $("d-diff").querySelector("pre");
+  if (!$("d-diff").open) return;
+  box.textContent = "Loading…";
+  try {
+    const { diff } = await api("GET", `/api/tickets/${selectedId}/diff`);
+    box.replaceChildren(...(diff ? diff.split("\n").map((l) => el("span", { className: /^\+(?!\+\+)/.test(l) ? "add" : /^-(?!--)/.test(l) ? "del" : /^@@/.test(l) ? "hunk" : "" }, l + "\n")) : ["No changes."]));
+  } catch (err) {
+    box.textContent = err.message;
+  }
+};
 $("d-close").onclick = () => {
   selectedId = null;
   $("drawer").hidden = true;

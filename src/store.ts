@@ -3,8 +3,10 @@ import { legacyModels, type PhaseModels } from "./models.ts";
 
 export type Status =
   | "queued" | "running" | "needs_input" | "spec_review" | "plan_review" | "checking" | "checks_failed" | "reviewing" | "review_failed"
-  | "done" | "failed" | "interrupted" | "cancelled";
-export type ItemKind = "user" | "assistant" | "thinking" | "tool" | "request" | "spec" | "plan" | "check" | "review" | "result" | "error";
+  | "done" | "failed" | "interrupted" | "cancelled"
+  // Step 05: done → shipping → pr_open → merged | pr_closed (GitHub), or done → merged (a local merge).
+  | "shipping" | "ship_failed" | "pr_open" | "merged" | "pr_closed";
+export type ItemKind = "user" | "assistant" | "thinking" | "tool" | "request" | "spec" | "plan" | "check" | "review" | "result" | "error" | "ship";
 /**
  * spec: read-only, ends in requirements (what and why) for review. plan: read-only, ends in an
  * implementation plan (how) for review. build: may change code, ends in done (after checks).
@@ -29,6 +31,9 @@ export interface Ticket {
   costUsd: number;
   /** Cost of the ticket's earlier sessions: the SDK reports cost per session, and the build starts a new one. */
   priorCostUsd: number;
+  /** The branch the ticket started from: its PR targets it, a local merge goes into it. null: a detached HEAD. */
+  baseBranch: string | null;
+  prUrl: string | null;
   createdAt: number;
 }
 
@@ -41,10 +46,10 @@ export interface Item {
   ts: number;
 }
 
-export type TicketPatch = Partial<Pick<Ticket, "status" | "phase" | "sessionId" | "checkCommand" | "costUsd" | "priorCostUsd">>;
+export type TicketPatch = Partial<Pick<Ticket, "status" | "phase" | "sessionId" | "checkCommand" | "costUsd" | "priorCostUsd" | "prUrl">>;
 export type Store = ReturnType<typeof openStore>;
 
-const PATCH_COLUMNS = { status: "status", phase: "phase", sessionId: "session_id", checkCommand: "check_command", costUsd: "cost_usd", priorCostUsd: "prior_cost_usd" } as const;
+const PATCH_COLUMNS = { status: "status", phase: "phase", sessionId: "session_id", checkCommand: "check_command", costUsd: "cost_usd", priorCostUsd: "prior_cost_usd", prUrl: "pr_url" } as const;
 
 /**
  * Schema changes, in order. Never edit one that has shipped: add a new one.
@@ -83,6 +88,9 @@ const MIGRATIONS = [
    ALTER TABLE tickets ADD COLUMN prior_cost_usd REAL NOT NULL DEFAULT 0;`,
   // 5 (step 04b). Each ticket has its repo. Older ones: NULL, filled in at startup from their worktree (fillRepos).
   `ALTER TABLE tickets ADD COLUMN repo TEXT;`,
+  // 6 (step 05). Where a ticket ships to. Older tickets: no base branch known (a PR targets the default branch).
+  `ALTER TABLE tickets ADD COLUMN base_branch TEXT;
+   ALTER TABLE tickets ADD COLUMN pr_url TEXT;`,
 ];
 
 function migrate(db: DatabaseSync): void {
@@ -122,6 +130,8 @@ export function openStore(file: string) {
     checkCommand: r.check_command,
     costUsd: r.cost_usd,
     priorCostUsd: r.prior_cost_usd,
+    baseBranch: r.base_branch ?? null,
+    prUrl: r.pr_url ?? null,
     createdAt: r.created_at,
   });
   const toItem = (r: any): Item => ({
@@ -136,11 +146,11 @@ export function openStore(file: string) {
   return {
     createTicket(t: Ticket): void {
       db.prepare(
-        `INSERT INTO tickets (id, repo, title, prompt, model, models, status, phase, branch, worktree, session_id, check_command, cost_usd, prior_cost_usd, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO tickets (id, repo, title, prompt, model, models, status, phase, branch, worktree, session_id, check_command, cost_usd, prior_cost_usd, base_branch, pr_url, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         t.id, t.repo, t.title, t.prompt, t.models.build.model, JSON.stringify(t.models), t.status, t.phase, t.branch, t.worktree, t.sessionId,
-        t.checkCommand, t.costUsd, t.priorCostUsd, t.createdAt,
+        t.checkCommand, t.costUsd, t.priorCostUsd, t.baseBranch, t.prUrl, t.createdAt,
       ); // model: still filled, for the NOT NULL column from step 01
     },
 
@@ -191,7 +201,9 @@ export function openStore(file: string) {
       db.exec(`UPDATE items SET meta = json_set(meta, '$.state', 'expired')
                WHERE kind = 'request' AND json_extract(meta, '$.state') = 'pending'`);
       const r = db.prepare(`UPDATE tickets SET status = 'interrupted' WHERE status IN ('queued', 'running', 'needs_input', 'checking', 'reviewing')`).run();
-      return Number(r.changes);
+      // A push or PR cut off: the work is done, so Ship can try again (no agent run needed).
+      const s = db.prepare(`UPDATE tickets SET status = 'ship_failed' WHERE status = 'shipping'`).run();
+      return Number(r.changes) + Number(s.changes);
     },
   };
 }
