@@ -85,6 +85,9 @@ const PUBLIC = path.join(import.meta.dirname, "..", "public");
 const STATIC: Record<string, [file: string, type: string]> = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
+  // Markdown for the drawer (step 06): marked turns it into HTML, DOMPurify keeps only what app.js allows.
+  "/vendor/marked.js": ["../node_modules/marked/lib/marked.umd.js", "text/javascript; charset=utf-8"],
+  "/vendor/purify.js": ["../node_modules/dompurify/dist/purify.js", "text/javascript; charset=utf-8"],
 };
 // Defense in depth: even if agent text slipped into the DOM as HTML, inline scripts would not run.
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
@@ -178,7 +181,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
   if (req.method === "GET" && (match = m(/^\/api\/tickets\/([\w-]+)$/))) {
     const ticket = ticketOr404(match[1]);
     // github: Ship opens a PR (else it merges locally).
-    return send(res, 200, { ticket, items: store.listItems(ticket.id), github: !!githubOrigin(ticket.repo) });
+    return send(res, 200, { ticket, items: store.listItems(ticket.id), github: !!githubOrigin(ticket.repo), timeline: store.listStatusLog(ticket.id) });
   }
   if (req.method === "GET" && (match = m(/^\/api\/tickets\/([\w-]+)\/diff$/))) {
     const ticket = ticketOr404(match[1]);

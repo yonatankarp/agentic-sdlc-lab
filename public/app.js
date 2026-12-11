@@ -1,5 +1,6 @@
 // Everything the agent produces is untrusted (it can echo repo files, web pages, prompt injections),
-// and this page can approve shell commands. So agent text is only ever set via textContent, never as HTML.
+// and this page can approve shell commands. So agent text is set via textContent, never as HTML, with one
+// exception: md() renders Markdown through DOMPurify, which keeps only formatting tags and https links.
 
 const COLUMNS = [
   ["Queued", ["queued"]],
@@ -20,6 +21,23 @@ const tickets = new Map();
 let selectedId = null;
 let items = [];
 let live = null; // { kind, text } streaming text for the selected ticket
+let timeline = []; // the selected ticket's statuses: [{ status, ts }]
+let tab = "chat"; // or "debug"
+const HIDDEN = ["tool_result", "run"]; // recorded for the Debug tab only
+
+// ---- Markdown: marked makes HTML, DOMPurify keeps formatting only ----
+// No images (one could load a URL that carries data out; the CSP blocks them too), no raw HTML elements beyond
+// formatting, links only to https and opened in a new tab. Returned as DOM nodes, never assigned as innerHTML.
+const MD = {
+  ALLOWED_TAGS: ["p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "em", "del", "code", "pre", "blockquote", "ul", "ol", "li", "table", "thead", "tbody", "tr", "th", "td", "a"],
+  ALLOWED_ATTR: ["href", "title", "start", "align"],
+  ALLOWED_URI_REGEXP: /^https:\/\//i,
+  RETURN_DOM_FRAGMENT: true,
+};
+DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+  if (node.tagName === "A") Object.assign(node, { target: "_blank", rel: "noopener noreferrer" });
+});
+const md = (text) => el("div", { className: "md" }, DOMPurify.sanitize(marked.parse(text ?? "", { gfm: true, async: false }), MD));
 
 const $ = (id) => document.getElementById(id);
 
@@ -92,6 +110,7 @@ async function select(id) {
   const data = await api("GET", `/api/tickets/${id}`);
   tickets.set(id, data.ticket);
   github.set(id, data.github);
+  timeline = data.timeline;
   items = data.items;
   $("d-diff").open = false;
   $("drawer").hidden = false;
@@ -118,7 +137,9 @@ function renderItems() {
   const box = $("items");
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   // The plan card repeats the agent's last message, so that message is not shown twice.
-  const shown = items.filter((it, i) => !(it.kind === "assistant" && ["spec", "plan"].includes(items[i + 1]?.kind) && items[i + 1].text === it.text));
+  if (tab === "debug") return renderDebug();
+  const chat = items.filter((it) => !HIDDEN.includes(it.kind));
+  const shown = chat.filter((it, i) => !(it.kind === "assistant" && ["spec", "plan"].includes(chat[i + 1]?.kind) && chat[i + 1].text === it.text));
   box.replaceChildren(...shown.map(renderItem));
   if (live) box.append(el("div", { className: `item ${live.kind} live` }, live.text));
   if (nearBottom) box.scrollTop = box.scrollHeight;
@@ -135,6 +156,7 @@ function renderItem(it) {
   if (it.kind === "ship") return el("div", { className: "item ship" }, it.text, ...(it.meta.url ? [" ", prLink(it.meta.url) ?? it.meta.url] : []));
   const ran = it.meta.model ? ` · ${it.meta.tier} (${it.meta.effort}), ${it.meta.model}` : "";
   const suffix = it.kind === "result" || it.kind === "error" ? `\n\n${money(it.meta.costUsd)} · ${it.meta.turns ?? "?"} turns${ran}` : "";
+  if (it.kind === "assistant" || it.kind === "thinking") return el("div", { className: `item ${it.kind}` }, md(it.text));
   return el("div", { className: `item ${it.kind}` }, it.text + suffix);
 }
 
@@ -142,7 +164,7 @@ function renderItem(it) {
 function renderDoc(it) {
   const isPlan = it.kind === "plan";
   const { state, feedback } = it.meta;
-  const box = el("div", { className: `item ${it.kind}` }, el("strong", {}, isPlan ? "Plan" : "Spec"), ` (${state.replace("_", " ")})\n\n`, it.text);
+  const box = el("div", { className: `item ${it.kind}` }, el("strong", {}, isPlan ? "Plan" : "Spec"), ` (${state.replace("_", " ")})\n\n`, md(it.text));
   if (feedback) box.append(`\n\nReviewer: ${feedback}`);
   const command = it.meta.checkCommand ?? "";
   if (state !== "pending" || tickets.get(it.ticketId)?.status !== `${it.kind}_review`) {
@@ -185,7 +207,8 @@ function renderReview(it) {
     "div",
     { className: `item check ${blocking ? "fail" : "pass"}` },
     el("strong", {}, verdict),
-    `\n\n${it.text}\n\n${money(costUsd)} · ${turns ?? "?"} turns · ${tier} (${effort}), ${model}`,
+    md(it.text),
+    `${money(costUsd)} · ${turns ?? "?"} turns · ${tier} (${effort}), ${model}`,
   );
 }
 
@@ -254,6 +277,7 @@ function connect() {
     const t = JSON.parse(e.data);
     tickets.set(t.id, t);
     renderBoard();
+    if (t.id === selectedId && timeline.at(-1)?.status !== t.status) timeline.push({ status: t.status, ts: Date.now() });
     if (t.id === selectedId) {
       renderHead();
       renderItems();
@@ -392,6 +416,77 @@ $("d-ship").onclick = async () => {
     $("d-ship").disabled = false;
   }
 };
+
+// ---- tabs: the conversation, or what happened underneath ----
+for (const [name, other] of [["chat", "debug"], ["debug", "chat"]]) {
+  $(`tab-${name}`).onclick = () => {
+    tab = name;
+    $(`tab-${name}`).ariaSelected = "true";
+    $(`tab-${other}`).ariaSelected = "false";
+    $(name).hidden = false;
+    $(other).hidden = true;
+    renderItems();
+  };
+}
+
+// ---- Debug: runs, timeline, tool calls, commands and skills, from items the runner recorded ----
+const secs = (ms) => (ms == null ? "" : ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`);
+const kilo = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n ?? 0));
+const clock = (ts) => new Date(ts).toLocaleTimeString();
+const row = (cells, head = false) => el("tr", {}, ...cells.map((c) => el(head ? "th" : "td", {}, c)));
+const table = (head, rows) => el("table", {}, el("thead", {}, row(head, true)), el("tbody", {}, ...rows.map((r) => row(r))));
+const list = (values) => (values?.length ? el("span", { className: "chips" }, ...values.map((v) => el("span", {}, v))) : "none");
+
+function renderDebug() {
+  const box = $("debug");
+  const runs = items.filter((it) => it.kind === "run");
+  const results = new Map(items.filter((it) => it.kind === "tool_result").map((it) => [it.meta.toolUseId, it]));
+  const calls = items.filter((it) => it.kind === "tool");
+  const checks = items.filter((it) => it.kind === "check");
+  const cost = runs.reduce((s, r) => s + (r.meta.costUsd ?? 0), 0);
+  const tokens = (k) => runs.reduce((s, r) => s + (r.meta.tokens?.[k] ?? 0), 0);
+  const counts = Object.entries(calls.reduce((m, c) => ((m[c.meta.tool] = (m[c.meta.tool] ?? 0) + 1), m), {})).map(([t, n]) => `${t} × ${n}`);
+  const span = timeline.length > 1 ? timeline.at(-1).ts - timeline[0].ts : 0;
+
+  box.replaceChildren(
+    el("h3", {}, "Summary"),
+    `${runs.length} agent run${runs.length === 1 ? "" : "s"} · ${money(cost)} · tokens ${kilo(tokens("input"))} in, ${kilo(tokens("output"))} out, ${kilo(tokens("cacheRead"))} cache read · ${calls.length} tool calls · ${secs(span)} from first to last status`,
+
+    el("h3", {}, "Runs"),
+    runs.length
+      ? table(["Run", "Model", "Turns", "Tokens in / out / cache", "Cost", "Time"], runs.map((r) => {
+          const m = r.meta;
+          const t = m.tokens;
+          const setup = el("details", {}, el("summary", {}, m.run), el("div", {}, "Session: ", el("code", {}, m.sessionId ?? "?"), m.fresh ? " (new)" : " (resumed)"),
+            el("div", {}, "Tools: ", list(m.tools)), el("div", {}, "Skills: ", list(m.skills)), el("div", {}, "Slash commands: ", list(m.slashCommands)), el("div", {}, "MCP servers: ", list(m.mcpServers)));
+          return [setup, `${m.tier} (${m.effort}), ${m.model}`, m.turns ?? "running", t ? `${kilo(t.input)} / ${kilo(t.output)} / ${kilo(t.cacheRead + t.cacheWrite)}` : "", m.costUsd == null ? "" : money(m.costUsd), secs(m.durationMs)];
+        }))
+      : "No agent runs recorded (tickets from before step 06 have none).",
+
+    el("h3", {}, "Timeline"),
+    table(["Status", "At", "For"], timeline.map((s, i) => [s.status.replace("_", " "), clock(s.ts), i < timeline.length - 1 ? secs(timeline[i + 1].ts - s.ts) : "now"])),
+
+    el("h3", {}, `Tool calls (${calls.length})`),
+    list(counts),
+    calls.length
+      ? table(["At", "Call", "How it was allowed", "Took", "Result"], calls.map((c) => {
+          const r = results.get(c.meta.toolUseId);
+          const result = r ? el("details", {}, el("summary", { className: r.meta.isError ? "err" : "" }, r.meta.isError ? "error" : "ok"), el("pre", {}, r.text || "(empty)")) : c.meta.toolUseId ? "no result yet" : "not recorded (before step 06)";
+          const call = el("details", {}, el("summary", {}, c.text), el("pre", {}, JSON.stringify(c.meta.input, null, 2)));
+          return [clock(c.ts), call, r?.meta.decision ?? "", r ? secs(r.ts - c.ts) : "", result];
+        }))
+      : "",
+
+    el("h3", {}, "Commands run"),
+    calls.some((c) => c.meta.tool === "Bash") || checks.length
+      ? el("ul", {}, ...calls.filter((c) => c.meta.tool === "Bash").map((c) => el("li", {}, el("code", {}, c.meta.input.command), " (agent)")),
+          ...checks.map((c) => el("li", {}, el("code", {}, c.meta.command), ` (checks, exit ${c.meta.exitCode ?? "?"})`)))
+      : "none",
+
+    el("h3", {}, "Skills used"),
+    list(calls.filter((c) => c.meta.tool === "Skill").map((c) => c.meta.input.skill ?? c.text)),
+  );
+}
 
 // ---- the change: loaded when opened (a diff can be large), coloured by line ----
 $("d-diff").ontoggle = async () => {

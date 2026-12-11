@@ -92,8 +92,8 @@ test("Bash waits for approval, then the run completes and is stored", async () =
   assert.equal(t.sessionId, "s-1");
   assert.equal(t.costUsd, 0.02);
   const kinds = store.listItems("t-1").map((i) => i.kind);
-  assert.deepEqual(kinds, ["assistant", "tool", "request", "result"]);
-  assert.equal(store.listItems("t-1")[2].meta.state, "approved");
+  assert.deepEqual(kinds, ["run", "assistant", "tool", "request", "result"]);
+  assert.equal(store.listItems("t-1")[3].meta.state, "approved");
   assert.equal(deltas.length, 1, "deltas are emitted but not stored");
 });
 
@@ -606,4 +606,53 @@ test("a build that changed nothing isn't reviewed; a reviewer without a findings
   await failed;
   assert.match(broken.store.listItems("t-1").at(-1)!.text, /no findings list/);
   assert.ok(broken.runner.cancel("t-1"), "review_failed rests: it can be cancelled");
+});
+
+test("the Debug tab's record: one run item (setup, then stats), tool results with how each call was allowed", async () => {
+  const { store, runner, statusIs, nextRequest } = setup(async function* (options) {
+    const ctx = (toolUseID: string) => ({ signal: options.abortController!.signal, toolUseID }) as any;
+    yield msg({ type: "system", subtype: "init", session_id: "s-1", tools: ["Read", "Bash"], skills: ["pdf"], slash_commands: ["/review"], mcp_servers: [], model: "claude-x" });
+    yield msg({ type: "assistant", message: { content: [{ type: "tool_use", id: "tu-1", name: "Read", input: { file_path: "/tmp/wt-t-1/a.js" } }, { type: "tool_use", id: "tu-2", name: "Bash", input: { command: "npm test" } }] }, session_id: "s-1" });
+    await options.canUseTool!("Bash", { command: "npm test" }, ctx("tu-2")); // asks you: denied below
+    yield msg({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-1", content: "x".repeat(9000) }, { type: "tool_result", tool_use_id: "tu-2", content: [{ type: "text", text: "denied" }], is_error: true }] }, session_id: "s-1" });
+    yield msg({ type: "result", subtype: "success", result: "ok", total_cost_usd: 0.03, num_turns: 3, duration_ms: 1500, duration_api_ms: 1200, usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 300, cache_creation_input_tokens: 40 }, session_id: "s-1" });
+  });
+  const done = statusIs("done");
+  const request = nextRequest();
+  runner.enqueue("t-1", "p", false);
+  runner.answer((await request).id, { allow: false });
+  await done;
+
+  const items = store.listItems("t-1");
+  const runs = items.filter((i) => i.kind === "run");
+  assert.equal(runs.length, 1, "written at the start and updated at the end: one item");
+  assert.deepEqual(
+    { run: runs[0].meta.run, tools: runs[0].meta.tools, skills: runs[0].meta.skills, slash: runs[0].meta.slashCommands, turns: runs[0].meta.turns, ms: runs[0].meta.durationMs, cost: runs[0].meta.costUsd, tokens: runs[0].meta.tokens },
+    { run: "build", tools: ["Read", "Bash"], skills: ["pdf"], slash: ["/review"], turns: 3, ms: 1500, cost: 0.03, tokens: { input: 10, output: 20, cacheRead: 300, cacheWrite: 40 } },
+  );
+  const results = items.filter((i) => i.kind === "tool_result");
+  assert.deepEqual(results.map((r) => [r.meta.toolUseId, r.meta.decision, r.meta.isError]), [
+    ["tu-1", "not asked (the SDK allows it)", false],
+    ["tu-2", "asked you: denied", true],
+  ]);
+  assert.match(results[0].text, /^x{8000}\n\[cut: 9000 characters in all\]$/);
+  assert.equal(items.find((i) => i.kind === "tool" && i.meta.tool === "Bash")!.meta.toolUseId, "tu-2");
+  assert.deepEqual(store.listStatusLog("t-1").map((s) => s.status), ["queued", "running", "needs_input", "running", "done"]);
+});
+
+test("a resumed session's run cost is its own, not the session's running total", async () => {
+  let n = 0;
+  const { store, runner, statusIs } = setup(async function* () {
+    n++;
+    yield msg({ type: "system", subtype: "init", session_id: "s-1" });
+    yield msg({ type: "result", subtype: "success", result: "ok", total_cost_usd: n === 1 ? 0.05 : 0.08, num_turns: 1, session_id: "s-1" });
+  });
+  let done = statusIs("done");
+  runner.enqueue("t-1", "p", false);
+  await done;
+  done = statusIs("done");
+  runner.enqueue("t-1", "more", true);
+  await done;
+  const costs = store.listItems("t-1").filter((i) => i.kind === "run").map((r) => Number((r.meta.costUsd as number).toFixed(6)));
+  assert.deepEqual(costs, [0.05, 0.03]);
 });

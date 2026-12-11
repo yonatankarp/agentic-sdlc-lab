@@ -6,7 +6,9 @@ export type Status =
   | "done" | "failed" | "interrupted" | "cancelled"
   // Step 05: done → shipping → pr_open → merged | pr_closed (GitHub), or done → merged (a local merge).
   | "shipping" | "ship_failed" | "pr_open" | "merged" | "pr_closed";
-export type ItemKind = "user" | "assistant" | "thinking" | "tool" | "request" | "spec" | "plan" | "check" | "review" | "result" | "error" | "ship";
+export type ItemKind = "user" | "assistant" | "thinking" | "tool" | "request" | "spec" | "plan" | "check" | "review" | "result" | "error" | "ship"
+  // Step 06, for the Debug tab only: what a tool returned, and one item per agent run (its setup, then its stats).
+  | "tool_result" | "run";
 /**
  * spec: read-only, ends in requirements (what and why) for review. plan: read-only, ends in an
  * implementation plan (how) for review. build: may change code, ends in done (after checks).
@@ -91,6 +93,9 @@ const MIGRATIONS = [
   // 6 (step 05). Where a ticket ships to. Older tickets: no base branch known (a PR targets the default branch).
   `ALTER TABLE tickets ADD COLUMN base_branch TEXT;
    ALTER TABLE tickets ADD COLUMN pr_url TEXT;`,
+  // 7 (step 06). Every status a ticket passed through, and when: the Debug tab's timeline.
+  `CREATE TABLE status_log (ticket_id TEXT NOT NULL, status TEXT NOT NULL, ts INTEGER NOT NULL);
+   CREATE INDEX status_log_ticket ON status_log (ticket_id, ts);`,
 ];
 
 function migrate(db: DatabaseSync): void {
@@ -152,6 +157,7 @@ export function openStore(file: string) {
         t.id, t.repo, t.title, t.prompt, t.models.build.model, JSON.stringify(t.models), t.status, t.phase, t.branch, t.worktree, t.sessionId,
         t.checkCommand, t.costUsd, t.priorCostUsd, t.baseBranch, t.prUrl, t.createdAt,
       ); // model: still filled, for the NOT NULL column from step 01
+      db.prepare(`INSERT INTO status_log VALUES (?, ?, ?)`).run(t.id, t.status, t.createdAt);
     },
 
     getTicket(id: string): Ticket | undefined {
@@ -165,6 +171,7 @@ export function openStore(file: string) {
 
     updateTicket(id: string, patch: TicketPatch): Ticket {
       const keys = Object.keys(patch) as (keyof TicketPatch)[];
+      if (patch.status && patch.status !== this.getTicket(id)?.status) db.prepare(`INSERT INTO status_log VALUES (?, ?, ?)`).run(id, patch.status, Date.now());
       if (keys.length) {
         const set = keys.map((k) => `${PATCH_COLUMNS[k]} = ?`).join(", ");
         db.prepare(`UPDATE tickets SET ${set} WHERE id = ?`).run(...keys.map((k) => patch[k] ?? null), id);
@@ -175,6 +182,11 @@ export function openStore(file: string) {
     },
 
     /** Insert, or replace text/meta of an existing item with the same id (used when a request gets answered). */
+    /** Each status the ticket passed through, oldest first (tickets from before step 06: from then on). */
+    listStatusLog(ticketId: string): { status: Status; ts: number }[] {
+      return db.prepare(`SELECT status, ts FROM status_log WHERE ticket_id = ? ORDER BY ts, rowid`).all(ticketId) as { status: Status; ts: number }[];
+    },
+
     saveItem(item: Item): void {
       db.prepare(
         `INSERT INTO items (id, ticket_id, kind, text, meta, ts) VALUES (?, ?, ?, ?, ?, ?)
@@ -200,8 +212,12 @@ export function openStore(file: string) {
     markInterrupted(): number {
       db.exec(`UPDATE items SET meta = json_set(meta, '$.state', 'expired')
                WHERE kind = 'request' AND json_extract(meta, '$.state') = 'pending'`);
-      const r = db.prepare(`UPDATE tickets SET status = 'interrupted' WHERE status IN ('queued', 'running', 'needs_input', 'checking', 'reviewing')`).run();
+      const now = Date.now();
+      const stopped = `status IN ('queued', 'running', 'needs_input', 'checking', 'reviewing')`;
+      db.prepare(`INSERT INTO status_log SELECT id, 'interrupted', ? FROM tickets WHERE ${stopped}`).run(now);
+      const r = db.prepare(`UPDATE tickets SET status = 'interrupted' WHERE ${stopped}`).run();
       // A push or PR cut off: the work is done, so Ship can try again (no agent run needed).
+      db.prepare(`INSERT INTO status_log SELECT id, 'ship_failed', ? FROM tickets WHERE status = 'shipping'`).run(now);
       const s = db.prepare(`UPDATE tickets SET status = 'ship_failed' WHERE status = 'shipping'`).run();
       return Number(r.changes) + Number(s.changes);
     },

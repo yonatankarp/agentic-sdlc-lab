@@ -29,7 +29,11 @@ test("a step-01 database is migrated in place: old tickets become build phase", 
   assert.equal(store.getTicket("old")!.repo, "/repos/r", "found from its worktree");
   assert.equal(store.getTicket("old")!.baseBranch, null, "unknown: its PR targets GitHub's default branch");
   assert.equal(store.getTicket("old")!.prUrl, null);
+  store.updateTicket("old", { status: "running" });
+  store.updateTicket("old", { status: "running" }); // no change: not logged twice
+  store.markInterrupted();
+  assert.deepEqual(store.listStatusLog("old").map((s) => s.status), ["running", "interrupted"], "logged from step 06 on, restarts included");
   openStore(file); // opening again runs nothing twice
   const v = new DatabaseSync(file).prepare("PRAGMA user_version").get() as { user_version: number };
-  assert.equal(v.user_version, 6);
+  assert.equal(v.user_version, 7);
 });
