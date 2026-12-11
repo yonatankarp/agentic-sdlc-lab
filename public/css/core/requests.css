@@ -1,0 +1,3 @@
+/* The agent's requests and questions: when pending they are pinned (#decision). */
+.item.request { box-shadow: var(--shadow), inset 3px 0 0 var(--tone-attention); }
+.item.request pre { padding: var(--space-2) var(--space-3); border-radius: var(--r-sm); background: var(--fill); }

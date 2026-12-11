@@ -4,15 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Agentic SDLC Lab</title>
-  <link rel="stylesheet" href="/css/base.css">
-  <link rel="stylesheet" href="/css/markdown.css">
-  <link rel="stylesheet" href="/css/new-ticket.css">
-  <link rel="stylesheet" href="/css/board.css">
-  <link rel="stylesheet" href="/css/drawer.css">
-  <link rel="stylesheet" href="/css/approvals.css">
-  <link rel="stylesheet" href="/css/checks.css">
-  <link rel="stylesheet" href="/css/ship.css">
-  <link rel="stylesheet" href="/css/debug.css">
+  <link rel="stylesheet" href="/css/core/base.css">
+  <link rel="stylesheet" href="/css/core/markdown.css">
+  <link rel="stylesheet" href="/css/core/board.css">
+  <link rel="stylesheet" href="/css/core/drawer.css">
+  <link rel="stylesheet" href="/css/core/requests.css">
 </head>
 <body>
   <main>
@@ -32,7 +28,6 @@
       <div id="fields"></div>
       <details id="models"><summary>Models</summary><div id="model-rows"></div></details>
       <div class="dialog-foot">
-        <label title="Agree on the requirements (what and why) before the implementation plan (how). Untick for small fixes."><input type="checkbox" name="specFirst" checked> Spec first</label>
         <button class="primary" type="submit">Create ticket</button>
       </div>
     </form>
@@ -51,7 +46,6 @@
       </div>
     </div>
     <div id="chat" role="tabpanel" aria-labelledby="tab-chat">
-      <details id="d-diff"><summary>Changes</summary><pre></pre></details>
       <div id="decision" aria-label="Waiting for you"></div>
       <div id="items" aria-live="polite"></div>
     </div>

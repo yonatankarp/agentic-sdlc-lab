@@ -5,25 +5,28 @@ import path from "node:path";
 import { execFile, execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { createRunner } from "./agent.ts";
-import { recordArtifacts } from "./artifacts.ts";
-import { createCheckRunner } from "./checks.ts";
-import { hasApiToken, isAllowedRequest, loadOrCreateTokenHash } from "./guard.ts";
-import { type Feature, HttpError, router, send } from "./http.ts";
-import { modelSettings } from "./models.ts";
-import { TEST_PATTERNS } from "./permissions.ts";
-import { baseRef, listRepos, repoRoots, type RepoSettings } from "./repos.ts";
-import { approvals } from "./routes/approvals.ts";
-import { debug } from "./routes/debug.ts";
-import { eventStream } from "./routes/events.ts";
-import { repoPicker } from "./routes/repos.ts";
-import { settings } from "./routes/settings.ts";
-import { shipping } from "./routes/ship.ts";
-import { staticFiles } from "./routes/static.ts";
-import { tickets } from "./routes/tickets.ts";
-import { createShipper, gh } from "./ship.ts";
-import { openStore, type Ticket } from "./store.ts";
-import { assertGitRepo, reviewDiff } from "./worktree.ts";
+import { HttpError, router, send } from "./core/http.ts";
+import { createLab } from "./core/runner.ts";
+import { openStore, type Ticket } from "./core/store.ts";
+import { eventStream } from "./core/web/events.ts";
+import { requests } from "./core/web/requests.ts";
+import { settings } from "./core/web/settings.ts";
+import { staticFiles } from "./core/web/static.ts";
+import { ARTIFACTS_ROOT } from "./features/artifacts/artifacts.ts";
+import { artifacts } from "./features/artifacts/index.ts";
+import { checks } from "./features/checks/index.ts";
+import { createCheckRunner } from "./features/checks/sandbox.ts";
+import { TEST_PATTERNS } from "./features/checks/tests.ts";
+import { debug } from "./features/debug/index.ts";
+import { gates } from "./features/gates/index.ts";
+import { review } from "./features/review/index.ts";
+import { shipping } from "./features/ship/index.ts";
+import { gh } from "./features/ship/ship.ts";
+import { tickets } from "./features/tickets/index.ts";
+import { repoPicker } from "./features/tickets/repo-routes.ts";
+import { baseRef, listRepos, repoRoots, type RepoSettings } from "./features/tickets/repos.ts";
+import { hasApiToken, isAllowedRequest, loadOrCreateTokenHash } from "./core/web/guard.ts";
+import { assertGitRepo, reviewDiff } from "./core/worktree.ts";
 
 /** The composition root: settings from the environment, the parts wired together, the features' routes, listen. */
 const PORT = Number(process.env.PORT ?? 3457);
@@ -39,7 +42,6 @@ if (process.env.TARGET_REPO) {
     process.exit(1);
   }
 }
-const models = modelSettings(process.env); // TIER_SPEC/PLAN/BUILD, MODEL_STRONG/BALANCED/FAST; a typo stops the server here
 const dataDir = process.env.DATA_DIR ?? path.join(os.homedir(), ".agentic-sdlc-lab");
 const repos: RepoSettings = { roots: repoRoots(process.env.REPO_ROOTS), clones: path.join(dataDir, "repos"), extra: targetRepo ? [targetRepo] : [] };
 const worktreeRoot = path.join(dataDir, "worktrees");
@@ -56,49 +58,43 @@ store.fillRepos((worktree) => {
     return targetRepo; // the worktree is gone: before this step every ticket was TARGET_REPO's
   }
 });
-const interrupted = store.markInterrupted();
 const events = new EventEmitter();
-/** A ticket's change since it started, without the audit trail: what the reviewer reads and the diff view shows. */
-const changeOf = (t: Ticket) => reviewDiff(t.repo, t.worktree, baseRef(t.repo, repos));
-const runner = createRunner({
+/** A ticket's change since it started, without the audit trail: what the reviewer reads, ships and the diff view shows. */
+const changeOf = (t: Ticket) => reviewDiff(t.repo, t.worktree, baseRef(t.repo, repos), undefined, [ARTIFACTS_ROOT]);
+
+// The features, in order: hooks and the after-build steps run in this order (checks before review; the audit
+// commit before ship), and the first permission rule that answers wins.
+const lab = createLab({
   store,
   events,
   query,
   maxTurns: Number(process.env.MAX_TURNS ?? 30),
   maxBudgetUsd: Number(process.env.MAX_BUDGET_USD ?? 1),
-  // Fails closed: no sandbox for this OS (or its dependencies missing) and the server doesn't start.
-  runCheck: await createCheckRunner({
-    dataDir,
-    allowedDomains: (process.env.VERIFY_ALLOWED_DOMAINS ?? "").split(",").map((d) => d.trim()).filter(Boolean),
-    timeoutMs: Number(process.env.CHECK_TIMEOUT_MIN ?? 15) * 60_000,
-  }),
-  maxFixRounds: Number(process.env.MAX_FIX_ROUNDS ?? 3),
-  review: { maxRounds: Number(process.env.MAX_REVIEW_ROUNDS ?? 2), diff: changeOf },
-  onDone: (id) => shipper.afterDone(id),
-  testPatterns: process.env.TEST_PATTERNS ? process.env.TEST_PATTERNS.split(",").map((p) => new RegExp(p.trim())) : TEST_PATTERNS,
-  recordArtifacts: (ticketId, milestone) => recordArtifacts(store, ticketId, milestone),
+  env: process.env, // TIER_<PHASE>, MODEL_STRONG/BALANCED/FAST; a typo stops the server here
+  features: [
+    gates(),
+    checks({
+      // Fails closed: no sandbox for this OS (or its dependencies missing) and the server doesn't start.
+      runCheck: await createCheckRunner({
+        dataDir,
+        allowedDomains: (process.env.VERIFY_ALLOWED_DOMAINS ?? "").split(",").map((d) => d.trim()).filter(Boolean),
+        timeoutMs: Number(process.env.CHECK_TIMEOUT_MIN ?? 15) * 60_000,
+      }),
+      maxFixRounds: Number(process.env.MAX_FIX_ROUNDS ?? 3),
+      lastRoundModel: "plan", // the last fix round runs on the model that wrote the plan
+      testPatterns: process.env.TEST_PATTERNS ? process.env.TEST_PATTERNS.split(",").map((p) => new RegExp(p.trim())) : TEST_PATTERNS,
+    }),
+    review({ maxRounds: Number(process.env.MAX_REVIEW_ROUNDS ?? 2), diff: changeOf }),
+    artifacts(),
+    shipping({ gh, diff: changeOf, pollMin: Number(process.env.PR_POLL_MIN ?? 3) }),
+    debug(),
+  ],
 });
+const interrupted = store.markInterrupted(lab.statuses);
 
-const shipper = createShipper({ store, events, addItem: runner.addItem, gh, diff: changeOf });
-// Merged or closed PRs free their worktrees: now, then every few minutes.
-const pollPrs = () => shipper.poll().catch((e) => console.error(`Checking pull requests: ${e.message}`));
-void pollPrs();
-setInterval(pollPrs, Number(process.env.PR_POLL_MIN ?? 3) * 60_000).unref();
-
-// Each feature brings its routes (and, for some, fields of a ticket's detail). Order: the first match wins.
-const shipFeature = shipping(store, shipper, changeOf);
-const debugFeature = debug(store);
-const features: Feature[] = [
-  staticFiles(),
-  eventStream(events),
-  settings(models),
-  repoPicker(repos, targetRepo),
-  tickets({ store, runner, repos, models, worktreeRoot, details: [shipFeature, debugFeature].flatMap((f) => (f.detail ? [f.detail] : [])) }),
-  approvals(store, runner),
-  shipFeature,
-  debugFeature,
-];
-const route = router(features.flatMap((f) => f.routes));
+// The routes: the core's, the lab's front door (tickets, repos), then the features'. The first match wins.
+const groups = [staticFiles(), eventStream(events), settings(lab.core.models, lab.statuses), repoPicker(repos, targetRepo), tickets({ lab, repos, worktreeRoot }), requests(lab)];
+const route = router([...groups.flatMap((g) => g.routes), ...lab.routes()]);
 
 const server = http.createServer(async (req, res) => {
   if (!isAllowedRequest(req.headers, PORT)) return send(res, 403, { error: "Forbidden" });
@@ -116,6 +112,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, "127.0.0.1", () => {
+  lab.start();
   if (newToken) {
     // After #, which browsers never send to a server. Printed once: only its hash is on disk.
     const link = `http://localhost:${PORT}/#token=${newToken}`;

@@ -1,0 +1,5 @@
+/* Spec and plan: cards with their actions. When pending they are pinned (#decision). */
+.item.spec, .item.plan { box-shadow: var(--shadow), inset 3px 0 0 var(--accent); }
+.item.spec textarea, .item.plan textarea { display: block; width: 100%; margin-top: var(--space-3); min-height: 56px; }
+.item.plan .cmd-label { display: block; margin-top: var(--space-3); }
+.item.plan input.cmd { display: block; width: 100%; margin-top: var(--space-1); font-family: var(--mono); font-size: var(--text-sm); }
