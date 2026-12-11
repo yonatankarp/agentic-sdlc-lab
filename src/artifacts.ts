@@ -23,7 +23,7 @@ export function artifactDir(ticket: Ticket): string {
 const when = (ms: number) => new Date(ms).toISOString().replace("T", " ").slice(0, 19) + " UTC";
 
 /** A fence longer than any backtick run inside, so agent output can't close it early. */
-function fenced(text: string): string {
+export function fenced(text: string): string {
   const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
   const fence = "`".repeat(longest + 1);
   return `${fence}\n${text.replace(/\n$/, "")}\n${fence}`;
@@ -38,8 +38,6 @@ export function renderIntent(t: Ticket): string {
 | Created | ${when(t.createdAt)} |
 | Branch | \`${t.branch}\` |
 | Model | ${t.model} |
-
-## Request, as written
 
 ${t.prompt}
 `;
@@ -101,7 +99,7 @@ export function renderApprovals(t: Ticket, items: Item[]): string | null {
 
 // The server's own commits: hooks off (a worktree can set core.hooksPath to files the agent wrote, and
 // post-commit hooks run even with --no-verify), no fsmonitor, no signing prompt. Its own identity, not yours.
-const GIT = [
+export const GIT = [
   "-c", "core.fsmonitor=false",
   "-c", "commit.gpgsign=false",
   "-c", "user.name=agentic-sdlc-lab",

@@ -22,7 +22,7 @@ It follows Anthropic's [AI-native SDLC playbook](https://claude.com/resources/ar
 
 | Playbook artifact | Here | Committed |
 |---|---|---|
-| `intent.md`: the problem in the requester's words | your ticket text, verbatim | when the ticket is created |
+| `intent.md`: the problem in the requester's words | your ticket text, verbatim, in the intent template ([step 03d](03d-intent-template.md)) | when the ticket is created |
 | `spec.md`: the requirements, what and why | the agreed spec and its revisions ([step 03c](03c-spec.md)) | when you approve it |
 | `plan.md`: the approved plan | the plan, plus the agreed check command and the revision history | when you approve it |
 | the diff and its tests | `verification.md`: every check run | when the ticket stops |

@@ -25,6 +25,8 @@ export function specPrompt(task: string): string {
 
 The spec is the complete answer to "what": every decision about behavior is made here, so later stages only decide how, and a smaller model can build from it. Write at the requirement level: what should be true and why, from the user's or product's point of view. Leave out how it's built (files, functions, libraries): the plan decides that after reading the code, and keeping it out lets the human approve requirements without reviewing design.
 
+The request is the intent, usually a filled-in form: a section per answered field (for a feature: Problem, Proposed outcome, Affected users and systems, Constraints, Open questions; for a bug: what happens, what should happen, how to reproduce it). Keep within any constraints it states. Answer each of its open questions in the spec, asking the human when you can't; carry one into the spec's Open questions only if they leave it open.
+
 Don't guess requirements: a guess here gets built exactly as guessed. If something is unclear or has real options (scope, edge cases, limits, behavior on errors), ask with AskUserQuestion before writing.
 
 Return the spec as structured output: \`spec\`, Markdown with exactly these sections:

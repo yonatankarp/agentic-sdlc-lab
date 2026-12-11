@@ -250,14 +250,86 @@ function connect() {
   });
 }
 
+// ---- intent forms: GitHub's issue-form schema, from the lab or the target repo ----
+// A form file is repo content, so its text is set as text too. The browser's checks (required) are a
+// convenience: the server checks every answer against the form again.
+
+let forms = [];
+let formId = null; // null: Blank, free text
+
+function renderPicker() {
+  const choices = [...forms.map((f) => [f.id, f.name, f.description]), [null, "Blank", "Free text, no form"]];
+  const chosen = choices.find(([id]) => id === formId);
+  $("pick").replaceChildren(
+    ...choices.map(([id, name]) =>
+      el("button", {
+        type: "button",
+        ariaPressed: String(id === formId),
+        onclick: () => {
+          formId = id;
+          renderPicker();
+          renderFields();
+        },
+      }, name),
+    ),
+    el("span", { className: "muted" }, chosen?.[2] ?? ""),
+  );
+}
+
+function renderFields() {
+  const form = forms.find((f) => f.id === formId);
+  $("fields").replaceChildren(
+    ...(form ? form.body.map(fieldEl) : [el("textarea", { name: "prompt", required: true, placeholder: "What do you want?", ariaLabel: "Intent" })]),
+  );
+}
+
+function fieldEl(f) {
+  const a = f.attributes;
+  if (f.type === "markdown") return el("div", { className: "note muted" }, a.value);
+  const required = f.validations?.required === true;
+  const name = `f-${f.id}`;
+  const help = a.description ? el("span", { className: "muted", id: `${name}-help` }, a.description) : null;
+  if (f.type === "checkboxes") {
+    return el("fieldset", {}, el("legend", {}, a.label, required ? " *" : null), help,
+      ...a.options.map((o) => el("label", { className: "opt" }, el("input", { type: "checkbox", name, value: o.label, required: o.required === true }), " ", o.label, o.required ? " *" : null)));
+  }
+  let input;
+  if (f.type === "dropdown") {
+    input = el("select", { name, required, multiple: a.multiple === true },
+      a.multiple ? null : el("option", { value: "" }, required ? "Choose…" : "—"),
+      ...a.options.map((o, i) => el("option", { value: o, selected: i === a.default }, o)));
+  } else {
+    input = el(f.type, { name, required, placeholder: a.placeholder ?? "", value: a.value ?? "", className: a.render ? "code" : "" });
+  }
+  // Label and help linked by id, not by wrapping: a wrapping label would add a dropdown's options to its name.
+  input.id = name;
+  if (help) input.setAttribute("aria-describedby", help.id);
+  return el("div", { className: "field" }, el("label", { className: "field-label", htmlFor: name }, a.label, required ? " *" : null), help, input);
+}
+
+function answers(f, form) {
+  const out = {};
+  for (const field of form.body) {
+    if (field.type === "markdown") continue;
+    const name = `f-${field.id}`; // ids are letters, digits, - and _: safe in a selector
+    if (field.type === "checkboxes") out[field.id] = [...f.querySelectorAll(`input[name="${name}"]:checked`)].map((i) => i.value);
+    else if (field.type === "dropdown" && field.attributes.multiple) out[field.id] = [...f.elements[name].selectedOptions].map((o) => o.value);
+    else out[field.id] = f.elements[name].value;
+  }
+  return out;
+}
+
 // ---- forms ----
 
 $("new").onsubmit = async (e) => {
   e.preventDefault();
   const f = e.target;
+  const form = forms.find((x) => x.id === formId);
+  const intent = form ? { form: form.id, answers: answers(f, form) } : { prompt: f.prompt.value };
   try {
-    const t = await api("POST", "/api/tickets", { title: f.title.value, prompt: f.prompt.value, model: f.model.value, specFirst: f.specFirst.checked });
+    const t = await api("POST", "/api/tickets", { title: f.title.value, model: f.model.value, specFirst: f.specFirst.checked, ...intent });
     f.reset();
+    renderFields(); // back to the form's own defaults
     tickets.set(t.id, t);
     await select(t.id);
   } catch (err) {
@@ -285,3 +357,15 @@ $("d-close").onclick = () => {
 
 connect();
 loadTickets().catch(report);
+renderPicker();
+renderFields();
+api("GET", "/api/intent-forms")
+  .then(({ forms: list, errors }) => {
+    forms = list;
+    formId = (forms.find((f) => f.id === "feature") ?? forms[0])?.id ?? null;
+    renderPicker();
+    renderFields();
+    $("form-errors").hidden = !errors.length;
+    $("form-errors").textContent = errors.length ? `Some intent forms couldn't be read: ${errors.join("; ")}` : "";
+  })
+  .catch(report);

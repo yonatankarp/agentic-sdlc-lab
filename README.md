@@ -18,6 +18,7 @@ The lessons in [`docs/lessons/`](docs/lessons/) walk through the code line by li
 | [03](docs/steps/03-verify.md) | Verify | The planner proposes a check command you approve; the server runs it in a sandbox after each build, and the agent fixes failures (bounded) | ✅ |
 | [03b](docs/steps/03b-artifacts.md) | Audit | Each ticket's intent, plan, checks and approvals are committed to its branch, written by the server | ✅ |
 | [03c](docs/steps/03c-spec.md) | Spec | Before the plan (how), the agent drafts the requirements (what and why) with you; you approve them, then it plans against their acceptance criteria | ✅ |
+| [03d](docs/steps/03d-intent-template.md) | Intent | New tickets start from a form, like a GitHub issue: Feature (the playbook's intent sections) or Bug, in GitHub's issue-form YAML; a repo can commit its own | ✅ |
 | 04 | Review | A separate reviewer agent with fresh context checks the diff against `plan.md`, writes `review.md`; findings go back to Implement. Fix rounds may not edit tests without asking | |
 | 05 | Ship | Diff view, PR via `gh`, worktree cleanup; agents in CI | |
 | 06 | Observe | Cost/time/retries per ticket, a small eval set to compare models and prompts | |
@@ -61,8 +62,11 @@ src/agent.ts        runs a ticket through the SDK, permission requests, plan rev
 src/phases.ts       the process: plan (read-only) → approval → build, tools and prompts per phase
 src/permissions.ts  what runs without asking
 src/checks.ts       runs the agreed checks in the sandbox (macOS, Linux, Windows)
+src/artifacts.ts    the audit trail committed to each ticket branch (docs/agentic/)
+src/intent.ts       intent forms (GitHub issue-form YAML): load, check answers, write intent.md
 src/store.ts        SQLite (node:sqlite)
 src/worktree.ts     git worktree per ticket
 src/guard.ts        localhost-only request check, API token
 public/             board UI (no framework, no build)
+templates/intent/   the built-in intent forms (Feature, Bug)
 ```

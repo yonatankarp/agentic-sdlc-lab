@@ -8,6 +8,7 @@ import { EventEmitter } from "node:events";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createRunner, type Answer } from "./agent.ts";
 import { recordArtifacts } from "./artifacts.ts";
+import { loadForms, renderAnswers } from "./intent.ts";
 import { createCheckRunner } from "./checks.ts";
 import { planPrompt, specPrompt } from "./phases.ts";
 import { hasApiToken, isAllowedRequest, loadOrCreateTokenHash } from "./guard.ts";
@@ -123,6 +124,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
     return;
   }
   if (req.method === "GET" && p === "/api/events") return streamEvents(req, res);
+  if (req.method === "GET" && p === "/api/intent-forms") return send(res, 200, loadForms(repo));
   if (req.method === "GET" && p === "/api/tickets") return send(res, 200, { repo, tickets: store.listTickets() });
   if (req.method === "GET" && (match = m(/^\/api\/tickets\/([\w-]+)$/))) {
     const ticket = ticketOr404(match[1]);
@@ -131,8 +133,21 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
 
   if (req.method === "POST" && p === "/api/tickets") {
     const body = await readJson(req);
-    const prompt = text(body.prompt, "prompt", 20_000);
-    const title = text(body.title, "title", 200, false) || prompt.split("\n")[0].slice(0, 80);
+    // A filled-in intent form (checked against the form, written as Markdown), or free text ("Blank", curl).
+    let prompt: string;
+    let titlePrefix = "";
+    if (body.form !== undefined) {
+      const form = loadForms(repo).forms.find((f) => f.id === body.form);
+      if (!form) throw new HttpError(400, `There is no intent form "${String(body.form)}"`);
+      try {
+        prompt = renderAnswers(form, body.answers as Record<string, unknown>);
+      } catch (e) {
+        throw new HttpError(400, (e as Error).message);
+      }
+      titlePrefix = form.title;
+    } else prompt = text(body.prompt, "prompt", 20_000);
+    const firstLine = prompt.split("\n").find((l) => l.trim() && !/^(#{1,6} |`{3,})/.test(l)) ?? prompt;
+    const title = text(body.title, "title", 200, false) || (titlePrefix + firstLine.trim()).slice(0, 80);
     const model = typeof body.model === "string" && MODELS.includes(body.model) ? body.model : "sonnet";
     const specFirst = body.specFirst !== false; // requirements first unless you untick it (small fixes)
     const id = `t-${Date.now().toString(36)}-${randomUUID().slice(0, 4)}`;
