@@ -54,16 +54,61 @@ export function sandboxPolicy(p: SandboxPaths): Partial<SandboxRuntimeConfig> {
   };
 }
 
-let started: string | null = null; // the network allowlist the runtime was started with
+type Filesystem = NonNullable<SandboxRuntimeConfig["filesystem"]>;
+
+/**
+ * The policy for one check, split the way each OS can enforce it. macOS and Linux take the whole policy with
+ * each command. On Windows the runtime grants reads and writes only when it starts (they become permissions on
+ * disk, for one shared sandbox account), so there the grants are the start-up config and the command adds none.
+ * Windows doesn't deny your home or the data folder: checks run as that other account, which can't read your
+ * profile anyway (installed without the profile grant), and a deny on all of home would be written into every
+ * file below it, at every check. Temp isn't granted either: the runtime gives each check a temp folder of its own.
+ */
+export function checkPolicy(platform: NodeJS.Platform, p: SandboxPaths): { session?: Filesystem; command: Partial<SandboxRuntimeConfig> } {
+  if (platform !== "win32") return { command: sandboxPolicy(p) };
+  return {
+    session: { denyRead: [], allowRead: [p.worktree, p.checkHome, p.gitDir, ...p.readable], allowWrite: [p.worktree, p.checkHome], denyWrite: [p.gitDir] },
+    command: {},
+  };
+}
+
+let started: string | null = null; // the network allowlist (and on Windows the grants) the runtime was started with
+let trialPassed = false;
 let exitsOnSignal = false;
+let windowsQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Runs one check under p. On Windows one check at a time: each one restarts the sandbox with its own grants,
+ * so a check can write only its own worktree. Elsewhere checks run side by side, each with its own policy.
+ */
+export function runInSandbox(
+  p: SandboxPaths,
+  allowedDomains: string[],
+  command: string,
+  env: Record<string, string>,
+  timeoutMs: number,
+  signal: AbortSignal,
+): Promise<CheckResult> {
+  const { session, command: policy } = checkPolicy(process.platform, p);
+  const run = async (): Promise<CheckResult> => {
+    await startSandbox(allowedDomains, session);
+    // Cancelled while waiting its turn (Windows) or while the sandbox restarted: don't start it at all.
+    if (signal.aborted) return { exitCode: null, output: "Cancelled before the check started.", timedOut: false, durationMs: 0 };
+    return runSandboxed(policy, command, p.worktree, env, timeoutMs, signal);
+  };
+  if (process.platform !== "win32") return run();
+  const result = windowsQueue.then(run);
+  windowsQueue = result.catch(() => {});
+  return result;
+}
 
 /**
  * Starts the sandbox runtime once per process (it runs the network proxies). Fails closed: on an OS it
  * doesn't support, or without its dependencies, this throws, and checks never run unsandboxed.
  * allowedDomains: hosts a check may reach (e.g. registry.npmjs.org); empty means no network at all.
  */
-export async function startSandbox(allowedDomains: string[]): Promise<void> {
-  const key = JSON.stringify(allowedDomains);
+export async function startSandbox(allowedDomains: string[], filesystem?: Filesystem): Promise<void> {
+  const key = JSON.stringify({ allowedDomains, filesystem });
   if (started === key) return;
   if (!SandboxManager.isSupportedPlatform()) throw new Error(`Checks need a sandbox, and ${process.platform} isn't supported by it.`);
   if (started !== null) await SandboxManager.reset();
@@ -74,19 +119,21 @@ export async function startSandbox(allowedDomains: string[]): Promise<void> {
       // Loopback for the check's own processes (Gradle's daemon and file locks). Linux ignores it: the
       // check gets its own network namespace, with a loopback of its own.
       network: { allowedDomains, deniedDomains: [], allowLocalBinding: true },
-      filesystem: { denyRead: [], allowWrite: [], denyWrite: [] },
+      filesystem: filesystem ?? { denyRead: [], allowWrite: [], denyWrite: [] },
       windows: { srtWin: { path: VENDORED_SRT_WIN_EXE } }, // the helper shipped in the npm package
     },
     undefined,
     true, // watch macOS's sandbox log, so denials can be named in the output
   ).then(async () => (await SandboxManager.checkDependenciesAsync()).errors, (e: Error) => [e.message]);
-  if (!errors.length) {
+  if (!errors.length && !trialPassed) {
     // The check above can pass while every command still fails (seen on Ubuntu 26.04: the namespace setup
     // dies). Run one trivial command now, so the server refuses to start instead of failing every ticket.
+    // Once per process: on Windows the sandbox restarts for every check.
     const env: Record<string, string> = {};
     for (const k of ENV_KEEP) if (process.env[k] !== undefined) env[k] = process.env[k]!;
     const r = await runSandboxed({}, "exit 0", os.tmpdir(), env, 30_000, new AbortController().signal);
     if (r.exitCode !== 0) errors.push(`a trial command failed (exit ${r.exitCode}): ${r.output.trim().slice(0, 500)}`);
+    else trialPassed = true;
   }
   if (errors.length) {
     await SandboxManager.reset();
@@ -151,7 +198,7 @@ export async function createCheckRunner(opts: { dataDir: string; repo: string; a
     // This process's own temp folder (on macOS not all of /private/var/folders: other apps' caches live there).
     tmp: [...new Set([realpathOr(os.tmpdir()), ...(fs.existsSync("/tmp") ? [realpathOr("/tmp")] : [])])],
   };
-  return (command, worktree, signal) => runSandboxed(sandboxPolicy({ ...paths, worktree }), command, worktree, env, opts.timeoutMs, signal);
+  return (command, worktree, signal) => runInSandbox({ ...paths, worktree }, opts.allowedDomains, command, env, opts.timeoutMs, signal);
 }
 
 /** Runs one command under the policy. startSandbox must have run. */
