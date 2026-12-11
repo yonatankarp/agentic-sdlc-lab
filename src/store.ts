@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { legacyModels, type PhaseModels } from "./models.ts";
 
 export type Status =
   | "queued" | "running" | "needs_input" | "spec_review" | "plan_review" | "checking" | "checks_failed"
@@ -14,7 +15,8 @@ export interface Ticket {
   id: string;
   title: string;
   prompt: string;
-  model: string;
+  /** The tier, effort and model each phase runs with. */
+  models: PhaseModels;
   status: Status;
   phase: Phase;
   branch: string;
@@ -23,6 +25,8 @@ export interface Ticket {
   /** Shell command that proves the work, agreed with the plan. null: not agreed yet; "": none. */
   checkCommand: string | null;
   costUsd: number;
+  /** Cost of the ticket's earlier sessions: the SDK reports cost per session, and the build starts a new one. */
+  priorCostUsd: number;
   createdAt: number;
 }
 
@@ -35,10 +39,10 @@ export interface Item {
   ts: number;
 }
 
-export type TicketPatch = Partial<Pick<Ticket, "status" | "phase" | "sessionId" | "checkCommand" | "costUsd">>;
+export type TicketPatch = Partial<Pick<Ticket, "status" | "phase" | "sessionId" | "checkCommand" | "costUsd" | "priorCostUsd">>;
 export type Store = ReturnType<typeof openStore>;
 
-const PATCH_COLUMNS = { status: "status", phase: "phase", sessionId: "session_id", checkCommand: "check_command", costUsd: "cost_usd" } as const;
+const PATCH_COLUMNS = { status: "status", phase: "phase", sessionId: "session_id", checkCommand: "check_command", costUsd: "cost_usd", priorCostUsd: "prior_cost_usd" } as const;
 
 /**
  * Schema changes, in order. Never edit one that has shipped: add a new one.
@@ -72,6 +76,9 @@ const MIGRATIONS = [
   `ALTER TABLE tickets ADD COLUMN phase TEXT NOT NULL DEFAULT 'build';`,
   // 3 (step 03). Older tickets never agreed on checks: NULL.
   `ALTER TABLE tickets ADD COLUMN check_command TEXT;`,
+  // 4 (step 03e). A tier, effort and model per phase, as JSON; NULL for older tickets, which used model throughout.
+  `ALTER TABLE tickets ADD COLUMN models TEXT;
+   ALTER TABLE tickets ADD COLUMN prior_cost_usd REAL NOT NULL DEFAULT 0;`,
 ];
 
 function migrate(db: DatabaseSync): void {
@@ -98,7 +105,7 @@ export function openStore(file: string) {
     id: r.id,
     title: r.title,
     prompt: r.prompt,
-    model: r.model,
+    models: r.models ? JSON.parse(r.models) : legacyModels(r.model),
     status: r.status,
     phase: r.phase,
     branch: r.branch,
@@ -106,6 +113,7 @@ export function openStore(file: string) {
     sessionId: r.session_id,
     checkCommand: r.check_command,
     costUsd: r.cost_usd,
+    priorCostUsd: r.prior_cost_usd,
     createdAt: r.created_at,
   });
   const toItem = (r: any): Item => ({
@@ -120,9 +128,12 @@ export function openStore(file: string) {
   return {
     createTicket(t: Ticket): void {
       db.prepare(
-        `INSERT INTO tickets (id, title, prompt, model, status, phase, branch, worktree, session_id, check_command, cost_usd, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(t.id, t.title, t.prompt, t.model, t.status, t.phase, t.branch, t.worktree, t.sessionId, t.checkCommand, t.costUsd, t.createdAt);
+        `INSERT INTO tickets (id, title, prompt, model, models, status, phase, branch, worktree, session_id, check_command, cost_usd, prior_cost_usd, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        t.id, t.title, t.prompt, t.models.build.model, JSON.stringify(t.models), t.status, t.phase, t.branch, t.worktree, t.sessionId,
+        t.checkCommand, t.costUsd, t.priorCostUsd, t.createdAt,
+      ); // model: still filled, for the NOT NULL column from step 01
     },
 
     getTicket(id: string): Ticket | undefined {

@@ -37,7 +37,7 @@ export function renderIntent(t: Ticket): string {
 | Ticket | \`${t.id}\` |
 | Created | ${when(t.createdAt)} |
 | Branch | \`${t.branch}\` |
-| Model | ${t.model} |
+| Models | ${(["spec", "plan", "build"] as const).map((p) => `${p}: ${t.models[p].tier} (${t.models[p].effort}), ${t.models[p].model}`).join(", ")} |
 
 ${t.prompt}
 `;

@@ -6,6 +6,9 @@ import { createRunner, type QueryFn } from "../src/agent.ts";
 import type { CheckResult, RunCheck } from "../src/checks.ts";
 import { PLAN_TOOLS } from "../src/permissions.ts";
 import { openStore, type Item, type Phase, type Status, type Ticket } from "../src/store.ts";
+import { modelSettings, ticketModels } from "../src/models.ts";
+
+const MODELS = ticketModels(undefined, modelSettings({})); // spec and plan strong (opus), build balanced (sonnet)
 
 const PASS: CheckResult = { exitCode: 0, output: "all green", timedOut: false, durationMs: 5 };
 const FAIL: CheckResult = { exitCode: 1, output: "1 test failed: add(2, 3) expected 5, got -1", timedOut: false, durationMs: 5 };
@@ -34,8 +37,8 @@ function setup(
   const recordArtifacts = (_id: string, milestone: string) => void recorded.push(milestone);
   const runner = createRunner({ store, events, query, maxTurns: 5, maxBudgetUsd: 0.1, runCheck: runCheck ?? fakeCheck, maxFixRounds, recordArtifacts });
   const ticket: Ticket = {
-    id: "t-1", title: "t", prompt: "p", model: "haiku", status: "queued", phase, branch: "agent/t-1",
-    worktree: "/tmp/wt-t-1", sessionId: null, checkCommand, costUsd: 0, createdAt: 0,
+    id: "t-1", title: "t", prompt: "p", models: MODELS, status: "queued", phase, branch: "agent/t-1",
+    worktree: "/tmp/wt-t-1", sessionId: null, checkCommand, costUsd: 0, priorCostUsd: 0, createdAt: 0,
   };
   store.createTicket(ticket);
   const deltas: unknown[] = [];
@@ -155,7 +158,7 @@ test("resume passes the stored session id", async () => {
 
 test("restart marks unfinished tickets and open requests as interrupted", () => {
   const store = openStore(":memory:");
-  const base = { title: "t", prompt: "p", model: "haiku", phase: "build" as const, branch: "b", worktree: "w", sessionId: null, checkCommand: null, costUsd: 0, createdAt: 0 };
+  const base = { title: "t", prompt: "p", models: MODELS, phase: "build" as const, branch: "b", worktree: "w", sessionId: null, checkCommand: null, costUsd: 0, priorCostUsd: 0, createdAt: 0 };
   store.createTicket({ ...base, id: "a", status: "needs_input" });
   store.createTicket({ ...base, id: "b", status: "done" });
   store.createTicket({ ...base, id: "c", status: "plan_review", phase: "plan" });
@@ -191,9 +194,9 @@ test("plan phase: read-only tools, and the final message becomes a plan waiting 
   assert.equal(store.getTicket("t-1")!.costUsd, 0.01);
 });
 
-test("approving the plan resumes the same session in the build phase with all tools", async () => {
+test("approving the plan starts the build in a new session, from the plan, on the build model", async () => {
   let runs = 0;
-  const { store, runner, calls, statusIs } = setup(async function* () {
+  const { store, runner, calls, prompts, statusIs } = setup(async function* () {
     runs++;
     yield msg({ type: "result", subtype: "success", result: runs === 1 ? PLAN : "Fixed.", total_cost_usd: 0.01 * runs, num_turns: 1, session_id: "s-1" });
   }, "plan");
@@ -206,11 +209,17 @@ test("approving the plan resumes the same session in the build phase with all to
   await done;
 
   assert.equal(calls.length, 2);
-  assert.equal(calls[1].resume, "s-1", "the build run continues the planning conversation");
+  assert.deepEqual([calls[0].model, calls[0].effort], ["opus", "high"], "the plan on the plan model");
+  assert.equal(calls[1].resume, undefined, "the build doesn't see the planning conversation");
+  assert.deepEqual([calls[1].model, calls[1].effort], ["sonnet", "medium"], "the build on the build model");
+  assert.match(prompts[1], /<request>\np\n<\/request>/, "no spec: the request instead");
+  assert.ok(prompts[1].includes(`<plan>\n${PLAN}\n</plan>`), "the approved plan");
+  assert.match(prompts[1], /Keep it small\./);
   assert.ok((calls[1].tools as string[]).includes("Edit"));
   const t = store.getTicket("t-1")!;
   assert.equal(t.phase, "build");
-  assert.equal(t.costUsd, 0.02);
+  assert.equal(t.costUsd, 0.03, "each session's cost is added: 0.01 planning + 0.02 building");
+  assert.equal(store.listItems("t-1").find((i) => i.kind === "result")!.meta.model, "sonnet", "the card says which model ran");
   const plan = store.listItems("t-1").find((i) => i.kind === "plan")!;
   assert.equal(plan.meta.state, "approved");
   assert.equal(plan.meta.feedback, "Keep it small.");
@@ -232,7 +241,7 @@ test("requesting changes re-runs planning with the feedback, still read-only", a
       })();
     },
   });
-  store.createTicket({ id: "t-1", title: "t", prompt: "p", model: "haiku", status: "queued", phase: "plan", branch: "b", worktree: "/tmp/w", sessionId: null, checkCommand: null, costUsd: 0, createdAt: 0 });
+  store.createTicket({ id: "t-1", title: "t", prompt: "p", models: MODELS, status: "queued", phase: "plan", branch: "b", worktree: "/tmp/w", sessionId: null, checkCommand: null, costUsd: 0, priorCostUsd: 0, createdAt: 0 });
   const reviews = () => new Promise<void>((r) => events.once("ticket", function on(t: Ticket) { t.status === "plan_review" ? r() : events.once("ticket", on); }));
   let wait = reviews();
   runner.enqueue("t-1", "plan it", false);
@@ -352,6 +361,17 @@ test("failing checks go back to the agent, which fixes them in the same session"
   assert.deepEqual(checks.map((c) => [c.meta.passed, c.meta.fixRound]), [[false, 0], [false, 1], [true, 2]]);
 });
 
+test("only the last fix round escalates to the plan model", async () => {
+  const { calls, runner, statusIs } = setup(async function* () {
+    yield result(0.01);
+  }, "build", { checkCommand: "npm test", checks: [FAIL], maxFixRounds: 2 });
+  const waiting = statusIs("checks_failed");
+  runner.enqueue("t-1", "build", false);
+  await waiting;
+  assert.deepEqual(calls.map((c) => c.model), ["sonnet", "sonnet", "opus"], "build, fix 1, fix 2 (the last)");
+  assert.deepEqual(calls.map((c) => c.resume), [undefined, "s-1", "s-1"], "fixes stay in the build's session");
+});
+
 test("after maxFixRounds failed fixes the ticket waits for you; a message starts a fresh round", async () => {
   const { runner, calls, checkCalls, statusIs, store } = setup(async function* () {
     yield result(0.01);
@@ -426,7 +446,7 @@ test("a failure to record shows as an error card and doesn't stop the ticket", a
     recordArtifacts: () => { throw new Error("disk full"); },
     query: () => (async function* () { yield result(0.01); })(),
   });
-  store.createTicket({ id: "t-1", title: "t", prompt: "p", model: "haiku", status: "queued", phase: "build", branch: "b", worktree: "/tmp/w", sessionId: null, checkCommand: "", costUsd: 0, createdAt: 0 });
+  store.createTicket({ id: "t-1", title: "t", prompt: "p", models: MODELS, status: "queued", phase: "build", branch: "b", worktree: "/tmp/w", sessionId: null, checkCommand: "", costUsd: 0, priorCostUsd: 0, createdAt: 0 });
   const done = new Promise<void>((r) => events.on("ticket", (t: Ticket) => t.status === "done" && r()));
   runner.enqueue("t-1", "go", true);
   await done;
@@ -439,7 +459,7 @@ const SPEC = "## Problem\nadd() is wrong.\n\n## Acceptance criteria\nAC1: add(2,
 const specResult = (spec: string) =>
   msg({ type: "result", subtype: "success", result: "{json}", structured_output: { spec }, total_cost_usd: 0.01, num_turns: 2, session_id: "s-1" });
 
-test("spec first: spec → changes → approved spec → plan → approved plan → build, one session", async () => {
+test("spec first: spec → changes → approved spec → plan (same session) → approved plan → build (new session)", async () => {
   let runs = 0;
   const { store, runner, calls, prompts, recorded, statusIs } = setup(async function* () {
     runs++;
@@ -477,6 +497,9 @@ test("spec first: spec → changes → approved spec → plan → approved plan 
   assert.equal(specs[0].meta.feedback, "Cover negatives too.");
   assert.equal(store.getTicket("t-1")!.phase, "build");
   assert.deepEqual(recorded, ["spec approved", "plan approved", "done"]);
+  assert.equal(calls[3].resume, undefined);
+  assert.match(prompts[3], /<spec>\n[\s\S]*AC2: add\(-1, 1\) is 0\.\n<\/spec>/, "the build gets the approved (revised) spec");
+  assert.doesNotMatch(prompts[3], /<request>/);
 });
 
 test("cancelling a spec waiting for review", async () => {

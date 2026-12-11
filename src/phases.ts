@@ -112,11 +112,29 @@ export function planFromSpecPrompt(note: string): string {
   return planPrompt(note ? `${task}\n\nNote from the reviewer:\n${note}` : task);
 }
 
-export function buildPrompt(note: string, checkCommand: string): string {
+/** What the build starts from: it runs in a new session, so these are all it knows. No spec: the request instead. */
+export interface Handoff {
+  spec?: string;
+  request: string;
+  plan: string;
+}
+
+export function buildPrompt(note: string, checkCommand: string, h: Handoff): string {
   const checks = checkCommand
     ? `When you finish, the server runs the agreed checks (\`${checkCommand}\`) and sends you any failures. You don't need to run them yourself.`
     : "No automatic checks were agreed for this ticket.";
-  const base = `The plan is approved. Implement it now, then summarize what you changed.\n\n${checks}`;
+  const source = h.spec ? "spec" : "request";
+  const base = `Implement this approved plan, then summarize what you changed. The ${source} and the plan below are everything decided so far: follow the plan. Where it leaves something open, take the simplest choice that meets the ${source}, and name it in your summary.
+
+<${source}>
+${h.spec ?? h.request}
+</${source}>
+
+<plan>
+${h.plan}
+</plan>
+
+${checks}`;
   return note ? `${base}\n\nNote from the reviewer:\n${note}` : base;
 }
 

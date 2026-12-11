@@ -7,6 +7,9 @@ import path from "node:path";
 import { artifactDir, recordArtifacts } from "../src/artifacts.ts";
 import { openStore, type Item, type Ticket } from "../src/store.ts";
 import { createWorktree, slugify, ticketName } from "../src/worktree.ts";
+import { modelSettings, ticketModels } from "../src/models.ts";
+
+const MODELS = ticketModels(undefined, modelSettings({})); // spec and plan strong (opus), build balanced (sonnet)
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -21,8 +24,8 @@ function fixture() {
   const { branch, worktree } = createWorktree(repo, path.join(root, "wts"), "t-mxir07j1-650a", "Fix add");
   const store = openStore(":memory:");
   const ticket: Ticket = {
-    id: "t-mxir07j1-650a", title: "Fix add", prompt: "add() is wrong.\nFix it, keep it small.", model: "haiku", status: "done", phase: "build",
-    branch, worktree, sessionId: "s", checkCommand: "node --test", costUsd: 0, createdAt: Date.UTC(2026, 11, 11, 9, 30),
+    id: "t-mxir07j1-650a", title: "Fix add", prompt: "add() is wrong.\nFix it, keep it small.", models: MODELS, status: "done", phase: "build",
+    branch, worktree, sessionId: "s", checkCommand: "node --test", costUsd: 0, priorCostUsd: 0, createdAt: Date.UTC(2026, 11, 11, 9, 30),
   };
   store.createTicket(ticket);
   let n = 0;

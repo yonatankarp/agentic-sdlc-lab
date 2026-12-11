@@ -12,11 +12,11 @@ import { loadForms, renderAnswers } from "./intent.ts";
 import { createCheckRunner } from "./checks.ts";
 import { planPrompt, specPrompt } from "./phases.ts";
 import { hasApiToken, isAllowedRequest, loadOrCreateTokenHash } from "./guard.ts";
+import { EFFORTS, modelSettings, ticketModels, TIERS } from "./models.ts";
 import { openStore, type Ticket } from "./store.ts";
 import { assertGitRepo, createWorktree } from "./worktree.ts";
 
 const PORT = Number(process.env.PORT ?? 3457);
-const MODELS = ["haiku", "sonnet", "opus"];
 // Statuses that accept a follow-up message (checks_failed: "here's a hint, try again").
 const FINISHED = ["done", "failed", "interrupted", "cancelled", "checks_failed"];
 
@@ -25,6 +25,7 @@ if (!process.env.TARGET_REPO) {
   process.exit(1);
 }
 const repo = fs.realpathSync(process.env.TARGET_REPO);
+const models = modelSettings(process.env); // TIER_SPEC/PLAN/BUILD, MODEL_STRONG/BALANCED/FAST; a typo stops the server here
 assertGitRepo(repo);
 const dataDir = process.env.DATA_DIR ?? path.join(os.homedir(), ".agentic-sdlc-lab");
 const worktreeRoot = path.join(dataDir, "worktrees");
@@ -124,6 +125,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
     return;
   }
   if (req.method === "GET" && p === "/api/events") return streamEvents(req, res);
+  if (req.method === "GET" && p === "/api/models") return send(res, 200, { tiers: TIERS, efforts: EFFORTS, defaults: models.defaults });
   if (req.method === "GET" && p === "/api/intent-forms") return send(res, 200, loadForms(repo));
   if (req.method === "GET" && p === "/api/tickets") return send(res, 200, { repo, tickets: store.listTickets() });
   if (req.method === "GET" && (match = m(/^\/api\/tickets\/([\w-]+)$/))) {
@@ -148,11 +150,16 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
     } else prompt = text(body.prompt, "prompt", 20_000);
     const firstLine = prompt.split("\n").find((l) => l.trim() && !/^(#{1,6} |`{3,})/.test(l)) ?? prompt;
     const title = text(body.title, "title", 200, false) || (titlePrefix + firstLine.trim()).slice(0, 80);
-    const model = typeof body.model === "string" && MODELS.includes(body.model) ? body.model : "sonnet";
+    let chosen;
+    try {
+      chosen = ticketModels(body.models, models);
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message);
+    }
     const specFirst = body.specFirst !== false; // requirements first unless you untick it (small fixes)
     const id = `t-${Date.now().toString(36)}-${randomUUID().slice(0, 4)}`;
     const { branch, worktree } = createWorktree(repo, worktreeRoot, id, title);
-    const ticket: Ticket = { id, title, prompt, model, status: "queued", phase: specFirst ? "spec" : "plan", branch, worktree, sessionId: null, checkCommand: null, costUsd: 0, createdAt: Date.now() };
+    const ticket: Ticket = { id, title, prompt, models: chosen, status: "queued", phase: specFirst ? "spec" : "plan", branch, worktree, sessionId: null, checkCommand: null, costUsd: 0, priorCostUsd: 0, createdAt: Date.now() };
     store.createTicket(ticket);
     runner.addItem(id, { kind: "user", text: prompt, meta: {} });
     runner.record(id, "ticket created");
