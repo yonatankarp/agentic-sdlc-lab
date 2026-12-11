@@ -2,9 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { createRunner, type QueryFn } from "../src/agent.ts";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createRunner, type QueryFn, type RunnerDeps } from "../src/agent.ts";
 import type { CheckResult, RunCheck } from "../src/checks.ts";
-import { PLAN_TOOLS } from "../src/permissions.ts";
+import { PLAN_TOOLS, REVIEW_TOOLS, TEST_PATTERNS } from "../src/permissions.ts";
 import { openStore, type Item, type Phase, type Status, type Ticket } from "../src/store.ts";
 import { modelSettings, ticketModels } from "../src/models.ts";
 
@@ -16,7 +19,10 @@ const FAIL: CheckResult = { exitCode: 1, output: "1 test failed: add(2, 3) expec
 function setup(
   script: (options: Options) => AsyncGenerator<SDKMessage>,
   phase: Phase = "build",
-  { checkCommand = null as string | null, checks = [] as CheckResult[], runCheck = undefined as RunCheck | undefined, maxFixRounds = 3 } = {},
+  {
+    checkCommand = null as string | null, checks = [] as CheckResult[], runCheck = undefined as RunCheck | undefined, maxFixRounds = 3,
+    review = undefined as RunnerDeps["review"], worktree = "/tmp/wt-t-1",
+  } = {},
 ) {
   const store = openStore(":memory:");
   const events = new EventEmitter();
@@ -35,10 +41,10 @@ function setup(
   };
   const recorded: string[] = [];
   const recordArtifacts = (_id: string, milestone: string) => void recorded.push(milestone);
-  const runner = createRunner({ store, events, query, maxTurns: 5, maxBudgetUsd: 0.1, runCheck: runCheck ?? fakeCheck, maxFixRounds, recordArtifacts });
+  const runner = createRunner({ store, events, query, maxTurns: 5, maxBudgetUsd: 0.1, runCheck: runCheck ?? fakeCheck, maxFixRounds, recordArtifacts, review, testPatterns: TEST_PATTERNS });
   const ticket: Ticket = {
     id: "t-1", title: "t", prompt: "p", models: MODELS, status: "queued", phase, branch: "agent/t-1",
-    worktree: "/tmp/wt-t-1", sessionId: null, checkCommand, costUsd: 0, priorCostUsd: 0, createdAt: 0,
+    worktree, sessionId: null, checkCommand, costUsd: 0, priorCostUsd: 0, createdAt: 0,
   };
   store.createTicket(ticket);
   const deltas: unknown[] = [];
@@ -512,4 +518,92 @@ test("cancelling a spec waiting for review", async () => {
   assert.equal(runner.cancel("t-1"), true);
   assert.equal(store.getTicket("t-1")!.status, "cancelled");
   assert.equal(store.listItems("t-1").find((i) => i.kind === "spec")!.meta.state, "cancelled");
+});
+
+// ---- review (step 04) ----
+
+const isReview = (o: Options) => Boolean((o.outputFormat as any)?.schema?.properties?.findings);
+const verdict = (findings: unknown[], cost = 0.03) =>
+  msg({ type: "result", subtype: "success", result: "", structured_output: { summary: "Checked against the plan.", findings }, total_cost_usd: cost, num_turns: 3, session_id: "s-review" });
+const BLOCKING = { severity: "blocking", file: "math.js", title: "Negatives not handled", detail: "AC2 says add(-1, 1) is 0." };
+const SUGGESTION = { severity: "suggestion", file: "math.js", title: "Name the constant", detail: "Optional." };
+
+test("a passing build is reviewed in a new session, read-only, on the review tier; no blocking findings: done", async () => {
+  const { store, runner, calls, prompts, statusIs } = setup(async function* (o) {
+    yield isReview(o) ? verdict([SUGGESTION]) : result(0.01);
+  }, "build", { checkCommand: "npm test", checks: [PASS], review: { maxRounds: 2, diff: () => "diff --git a/math.js b/math.js\n+fixed" } });
+  const reviewing = statusIs("reviewing");
+  const done = statusIs("done");
+  runner.enqueue("t-1", "build", false);
+  await reviewing;
+  await done;
+
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1].tools, REVIEW_TOOLS, "it reads; it can't edit, run commands or ask");
+  assert.equal(calls[1].resume, undefined, "it never saw the build's conversation");
+  assert.deepEqual([calls[1].model, calls[1].effort], ["opus", "high"]);
+  assert.match(prompts[1], /<diff>\ndiff --git a\/math\.js b\/math\.js\n\+fixed\n<\/diff>/);
+  assert.match(prompts[1], /<request>\np\n<\/request>/);
+  assert.match(prompts[1], /The agreed checks \(`npm test`\) pass\./);
+  const t = store.getTicket("t-1")!;
+  assert.equal(t.sessionId, "s-1", "the build's session stays the ticket's: fix runs resume it");
+  assert.equal(t.costUsd, 0.04);
+  const review = store.listItems("t-1").find((i) => i.kind === "review")!;
+  assert.deepEqual([review.meta.round, review.meta.blocking, review.meta.model], [1, 0, "opus"]);
+  assert.match(review.text, /### Suggestions\n\n- \*\*Name the constant\*\*/);
+});
+
+test("blocking findings go back to the build's session; a fix may change a test only with your approval; then it waits", async () => {
+  const worktree = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "lab-rev-")));
+  let builds = 0;
+  let testEdit: unknown;
+  let codeEdit: unknown;
+  const { store, runner, calls, prompts, recorded, statusIs, nextRequest } = setup(async function* (o) {
+    if (isReview(o)) return yield verdict([BLOCKING, SUGGESTION]);
+    if (++builds === 2) {
+      const ctx = { signal: o.abortController!.signal } as any;
+      codeEdit = await o.canUseTool!("Edit", { file_path: path.join(worktree, "math.js") }, ctx);
+      testEdit = await o.canUseTool!("Edit", { file_path: path.join(worktree, "test", "math.test.js") }, ctx);
+    }
+    yield result(0.01);
+  }, "build", { checkCommand: "npm test", checks: [PASS], worktree, review: { maxRounds: 1, diff: () => "+change" } });
+  const request = nextRequest();
+  const waiting = statusIs("review_failed");
+  runner.enqueue("t-1", "build", false);
+
+  const req = await request;
+  assert.match(req.text, /^A fix run wants to change a test\. Edit: .*math\.test\.js$/);
+  runner.answer(req.id, { allow: true });
+  await waiting;
+
+  assert.deepEqual((codeEdit as any).behavior, "allow", "fixing the code itself doesn't ask");
+  assert.deepEqual((testEdit as any).behavior, "allow", "you approved it");
+  assert.equal(calls.length, 4, "build, review, fix, review again: then maxRounds is used up");
+  assert.equal(calls[2].resume, "s-1", "the fix continues the build's session");
+  assert.match(prompts[2], /found blocking problems:\n\n1\. Negatives not handled \(math\.js\)\n   AC2 says add\(-1, 1\) is 0\./);
+  assert.doesNotMatch(prompts[2], /Name the constant/, "suggestions don't go back");
+  const reviews = store.listItems("t-1").filter((i) => i.kind === "review");
+  assert.deepEqual(reviews.map((r) => r.meta.round), [1, 2]);
+  assert.equal(store.getTicket("t-1")!.costUsd.toFixed(6), "0.070000", "the build's session, 0.01 in all (a resumed session's total covers both runs), and two reviews at 0.03: the reviews don't double-count the build");
+  await new Promise((r) => setImmediate(r)); // the run records its trail as it ends, just after the status
+  assert.deepEqual(recorded, ["review failed"]);
+});
+
+test("a build that changed nothing isn't reviewed; a reviewer without a findings list stops the ticket for you", async () => {
+  const empty = setup(async function* () {
+    yield result(0.01);
+  }, "build", { review: { maxRounds: 2, diff: () => "" } });
+  const done = empty.statusIs("done");
+  empty.runner.enqueue("t-1", "build", false);
+  await done;
+  assert.equal(empty.calls.length, 1);
+
+  const broken = setup(async function* (o) {
+    yield isReview(o) ? msg({ type: "result", subtype: "success", result: "LGTM", total_cost_usd: 0.01, num_turns: 1, session_id: "s-r" }) : result(0.01);
+  }, "build", { review: { maxRounds: 2, diff: () => "+x" } });
+  const failed = broken.statusIs("review_failed");
+  broken.runner.enqueue("t-1", "build", false);
+  await failed;
+  assert.match(broken.store.listItems("t-1").at(-1)!.text, /no findings list/);
+  assert.ok(broken.runner.cancel("t-1"), "review_failed rests: it can be cancelled");
 });

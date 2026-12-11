@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { ARTIFACTS_ROOT } from "./artifacts.ts";
 
 /** Agents only ever run in a worktree, so the target must be a git repo with a commit to branch from. */
 export function assertGitRepo(repo: string): void {
@@ -34,4 +35,22 @@ export function createWorktree(repo: string, root: string, ticketId: string, tit
   const dir = path.join(root, ticketId);
   execFileSync("git", ["worktree", "add", "-b", branch, dir, "HEAD"], { cwd: repo, stdio: "pipe" });
   return { branch, worktree: fs.realpathSync.native(dir) };
+}
+
+/**
+ * The ticket's change, for the reviewer: everything in the worktree that differs from where the branch left the
+ * repo's current commit (committed or not), plus new files, which `git diff` doesn't list. The audit trail is left
+ * out: the server wrote it. Cut at `max` characters, with a note saying so.
+ */
+export function reviewDiff(repo: string, worktree: string, max = 150_000): string {
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const base = git(worktree, "merge-base", "HEAD", git(repo, "rev-parse", "HEAD").trim()).trim();
+  const skip = `:(exclude)${ARTIFACTS_ROOT}`;
+  let diff = git(worktree, "diff", base, "--", ".", skip);
+  for (const file of git(worktree, "ls-files", "--others", "--exclude-standard", "-z", "--", ".", skip).split("\0").filter(Boolean)) {
+    const text = fs.readFileSync(path.join(worktree, file), "utf8");
+    const body = text.includes("\0") ? "Binary file\n" : text.split("\n").map((l) => `+${l}`).join("\n") + "\n";
+    diff += `diff --git a/${file} b/${file}\nnew file\n--- /dev/null\n+++ b/${file}\n${body}`;
+  }
+  return diff.length > max ? `${diff.slice(0, max)}\n\n[The diff is cut here: ${diff.length} characters in all. Read the files for the rest.]` : diff;
 }

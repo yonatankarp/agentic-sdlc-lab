@@ -3,13 +3,13 @@
 
 const COLUMNS = [
   ["Queued", ["queued"]],
-  ["Running", ["running", "checking"]],
-  ["Needs you", ["needs_input", "spec_review", "plan_review", "checks_failed"]],
+  ["Running", ["running", "checking", "reviewing"]],
+  ["Needs you", ["needs_input", "spec_review", "plan_review", "checks_failed", "review_failed"]],
   ["Done", ["done"]],
   ["Stopped", ["failed", "interrupted", "cancelled"]],
 ];
 const CLOSED = ["done", "failed", "interrupted", "cancelled"];
-const FINISHED = [...CLOSED, "checks_failed"]; // nothing running: a follow-up message can start a new run
+const FINISHED = [...CLOSED, "checks_failed", "review_failed"]; // nothing running: a follow-up message can start a new run
 
 const tickets = new Map();
 let selectedId = null;
@@ -120,6 +120,7 @@ function renderItem(it) {
   if (it.kind === "request") return renderRequest(it);
   if (it.kind === "spec" || it.kind === "plan") return renderDoc(it);
   if (it.kind === "check") return renderCheck(it);
+  if (it.kind === "review") return renderReview(it);
   const ran = it.meta.model ? ` · ${it.meta.tier} (${it.meta.effort}), ${it.meta.model}` : "";
   const suffix = it.kind === "result" || it.kind === "error" ? `\n\n${money(it.meta.costUsd)} · ${it.meta.turns ?? "?"} turns${ran}` : "";
   return el("div", { className: `item ${it.kind}` }, it.text + suffix);
@@ -164,11 +165,24 @@ function renderCheck(it) {
   );
 }
 
+// The reviewer's findings: blocking ones went back to the build (or, past the last round, wait for you).
+function renderReview(it) {
+  const { round, blocking, costUsd, turns, tier, effort, model } = it.meta;
+  const verdict = blocking ? `Review ${round}: ${blocking} blocking` : `Review ${round}: passed`;
+  return el(
+    "div",
+    { className: `item check ${blocking ? "fail" : "pass"}` },
+    el("strong", {}, verdict),
+    `\n\n${it.text}\n\n${money(costUsd)} · ${turns ?? "?"} turns · ${tier} (${effort}), ${model}`,
+  );
+}
+
 function renderRequest(it) {
   const { tool, input, state } = it.meta;
   const box = el("div", { className: "item request" });
   const isQuestion = tool === "AskUserQuestion";
   box.append(el("strong", {}, isQuestion ? "Question" : `Approve ${tool}?`), ` (${state})\n`);
+  if (it.meta.why) box.append(`${it.meta.why}.\n`);
 
   if (!isQuestion) {
     box.append(el("pre", {}, tool === "Bash" ? input.command : JSON.stringify(input, null, 2)));
@@ -360,7 +374,7 @@ $("d-close").onclick = () => {
 
 // ---- models: a tier and effort per phase, preset to the server's defaults (reset goes back to them) ----
 
-const PHASES = ["spec", "plan", "build"];
+const PHASES = ["spec", "plan", "build", "review"];
 function renderModels({ tiers, efforts, defaults }) {
   const pick = (name, label, values, current) =>
     el("select", { name, ariaLabel: label }, ...values.map((v) => el("option", { value: v, defaultSelected: v === current, selected: v === current }, v)));

@@ -69,6 +69,18 @@ export function renderDoc(t: Ticket, items: Item[], kind: "spec" | "plan"): stri
   return out.join("\n") + "\n";
 }
 
+/** review.md: every review round, newest last, each with its findings as the reviewer wrote them. */
+export function renderReviews(t: Ticket, items: Item[]): string | null {
+  const reviews = items.filter((i) => i.kind === "review");
+  if (!reviews.length) return null;
+  const out = [`# Review: ${t.title}`, "", "| | |", "|---|---|", `| Ticket | \`${t.id}\` |`, `| Rounds | ${reviews.length} |`];
+  for (const r of reviews) {
+    const verdict = Number(r.meta.blocking) ? `${r.meta.blocking} blocking, sent back to the build` : "passed";
+    out.push("", `## Round ${r.meta.round}: ${verdict}`, "", `${when(r.ts)} · ${r.meta.tier} (${r.meta.effort}), ${r.meta.model}`, "", r.text);
+  }
+  return out.join("\n") + "\n";
+}
+
 export function renderVerification(t: Ticket, items: Item[]): string | null {
   const checks = items.filter((i) => i.kind === "check");
   if (!checks.length) return null;
@@ -122,6 +134,7 @@ export function recordArtifacts(store: Store, ticketId: string, milestone: strin
     "spec.md": renderDoc(t, items, "spec"),
     "plan.md": renderDoc(t, items, "plan"),
     "verification.md": renderVerification(t, items),
+    "review.md": renderReviews(t, items),
     "approvals.md": renderApprovals(t, items),
   };
   for (const [name, text] of Object.entries(files)) if (text !== null) fs.writeFileSync(path.join(dir, name), text);

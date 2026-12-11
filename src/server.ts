@@ -14,11 +14,12 @@ import { planPrompt, specPrompt } from "./phases.ts";
 import { hasApiToken, isAllowedRequest, loadOrCreateTokenHash } from "./guard.ts";
 import { EFFORTS, modelSettings, ticketModels, TIERS } from "./models.ts";
 import { openStore, type Ticket } from "./store.ts";
-import { assertGitRepo, createWorktree } from "./worktree.ts";
+import { TEST_PATTERNS } from "./permissions.ts";
+import { assertGitRepo, createWorktree, reviewDiff } from "./worktree.ts";
 
 const PORT = Number(process.env.PORT ?? 3457);
 // Statuses that accept a follow-up message (checks_failed: "here's a hint, try again").
-const FINISHED = ["done", "failed", "interrupted", "cancelled", "checks_failed"];
+const FINISHED = ["done", "failed", "interrupted", "cancelled", "checks_failed", "review_failed"];
 
 if (!process.env.TARGET_REPO) {
   console.error("Set TARGET_REPO to the git repository the agents should work on.");
@@ -50,6 +51,8 @@ const runner = createRunner({
     timeoutMs: Number(process.env.CHECK_TIMEOUT_MIN ?? 15) * 60_000,
   }),
   maxFixRounds: Number(process.env.MAX_FIX_ROUNDS ?? 3),
+  review: { maxRounds: Number(process.env.MAX_REVIEW_ROUNDS ?? 2), diff: (t) => reviewDiff(repo, t.worktree) },
+  testPatterns: process.env.TEST_PATTERNS ? process.env.TEST_PATTERNS.split(",").map((p) => new RegExp(p.trim())) : TEST_PATTERNS,
   recordArtifacts: (ticketId, milestone) => recordArtifacts(store, ticketId, milestone),
 });
 
