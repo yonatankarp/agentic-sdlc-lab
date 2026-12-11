@@ -2,9 +2,9 @@ import { DatabaseSync } from "node:sqlite";
 import { legacyModels, type PhaseModels } from "./models.ts";
 
 export type Status =
-  | "queued" | "running" | "needs_input" | "spec_review" | "plan_review" | "checking" | "checks_failed"
+  | "queued" | "running" | "needs_input" | "spec_review" | "plan_review" | "checking" | "checks_failed" | "reviewing" | "review_failed"
   | "done" | "failed" | "interrupted" | "cancelled";
-export type ItemKind = "user" | "assistant" | "thinking" | "tool" | "request" | "spec" | "plan" | "check" | "result" | "error";
+export type ItemKind = "user" | "assistant" | "thinking" | "tool" | "request" | "spec" | "plan" | "check" | "review" | "result" | "error";
 /**
  * spec: read-only, ends in requirements (what and why) for review. plan: read-only, ends in an
  * implementation plan (how) for review. build: may change code, ends in done (after checks).
@@ -96,6 +96,9 @@ function migrate(db: DatabaseSync): void {
   }
 }
 
+/** Tickets from step 03e have no review choice: their plan's, the other strong-model reader. */
+const withReview = (m: Omit<PhaseModels, "review"> & Partial<PhaseModels>): PhaseModels => ({ ...m, review: m.review ?? m.plan });
+
 export function openStore(file: string) {
   const db = new DatabaseSync(file);
   db.exec("PRAGMA journal_mode = WAL");
@@ -105,7 +108,7 @@ export function openStore(file: string) {
     id: r.id,
     title: r.title,
     prompt: r.prompt,
-    models: r.models ? JSON.parse(r.models) : legacyModels(r.model),
+    models: r.models ? withReview(JSON.parse(r.models)) : legacyModels(r.model),
     status: r.status,
     phase: r.phase,
     branch: r.branch,
@@ -170,12 +173,12 @@ export function openStore(file: string) {
 
     /**
      * After a restart nothing is running any more: mark unfinished tickets and their open requests as stale.
-     * spec_review, plan_review and checks_failed are resting states (nothing runs while they wait for you), so they stay.
+     * spec_review, plan_review, checks_failed and review_failed are resting states (nothing runs while they wait for you), so they stay.
      */
     markInterrupted(): number {
       db.exec(`UPDATE items SET meta = json_set(meta, '$.state', 'expired')
                WHERE kind = 'request' AND json_extract(meta, '$.state') = 'pending'`);
-      const r = db.prepare(`UPDATE tickets SET status = 'interrupted' WHERE status IN ('queued', 'running', 'needs_input', 'checking')`).run();
+      const r = db.prepare(`UPDATE tickets SET status = 'interrupted' WHERE status IN ('queued', 'running', 'needs_input', 'checking', 'reviewing')`).run();
       return Number(r.changes);
     },
   };

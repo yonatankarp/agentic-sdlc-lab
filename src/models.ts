@@ -14,18 +14,21 @@ export interface ModelChoice {
   /** The model the tier stood for when the ticket was created: a later change of mapping doesn't switch it mid-ticket. */
   model: string;
 }
-export type PhaseModels = Record<Phase, ModelChoice>;
+/** A ticket's phases, plus the review: not a phase of its own, it runs between builds. */
+export type ModelPhase = Phase | "review";
+export type PhaseModels = Record<ModelPhase, ModelChoice>;
 export interface ModelSettings {
   tiers: Record<Tier, string>;
-  defaults: Record<Phase, { tier: Tier; effort: Effort }>;
+  defaults: Record<ModelPhase, { tier: Tier; effort: Effort }>;
 }
-const PHASES: Phase[] = ["spec", "plan", "build"];
+const PHASES: ModelPhase[] = ["spec", "plan", "build", "review"];
 
 // A strong model decides what and how; a cheaper one follows the plan.
 const DEFAULTS: ModelSettings["defaults"] = {
   spec: { tier: "strong", effort: "high" },
   plan: { tier: "strong", effort: "high" },
   build: { tier: "balanced", effort: "medium" },
+  review: { tier: "strong", effort: "high" },
 };
 
 function check(tier: unknown, effort: unknown, where: string): { tier: Tier; effort: Effort } {
@@ -36,7 +39,7 @@ function check(tier: unknown, effort: unknown, where: string): { tier: Tier; eff
 
 /**
  * From the environment: MODEL_STRONG, MODEL_BALANCED, MODEL_FAST say which model each tier is (any name the
- * agent SDK accepts); TIER_SPEC, TIER_PLAN, TIER_BUILD are each phase's default "tier:effort" (e.g. "strong:high").
+ * agent SDK accepts); TIER_SPEC, TIER_PLAN, TIER_BUILD, TIER_REVIEW are each phase's default "tier:effort" (e.g. "strong:high").
  */
 export function modelSettings(env: Record<string, string | undefined>): ModelSettings {
   const tiers = { ...TIER_MODELS };
@@ -68,13 +71,13 @@ export function ticketModels(requested: unknown, s: ModelSettings): PhaseModels 
 export function legacyModels(model: string): PhaseModels {
   const tier = TIERS.find((t) => TIER_MODELS[t] === model) ?? "balanced";
   const one = { tier, effort: "high" as Effort, model };
-  return { spec: one, plan: one, build: one };
+  return { spec: one, plan: one, build: one, review: one };
 }
 
 /**
  * What runs now: the phase's choice, except the last fix round, which gets the plan's. A build model that
  * failed every round so far gets one try from the model that wrote the plan.
  */
-export function modelFor(models: PhaseModels, phase: Phase, fixRound: number, maxFixRounds: number): ModelChoice {
+export function modelFor(models: PhaseModels, phase: ModelPhase, fixRound: number, maxFixRounds: number): ModelChoice {
   return phase === "build" && fixRound > 0 && fixRound === maxFixRounds ? models.plan : models[phase];
 }

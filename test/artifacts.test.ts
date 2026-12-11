@@ -4,9 +4,9 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { artifactDir, recordArtifacts } from "../src/artifacts.ts";
+import { artifactDir, renderReviews, recordArtifacts } from "../src/artifacts.ts";
 import { openStore, type Item, type Ticket } from "../src/store.ts";
-import { createWorktree, slugify, ticketName } from "../src/worktree.ts";
+import { createWorktree, reviewDiff, slugify, ticketName } from "../src/worktree.ts";
 import { modelSettings, ticketModels } from "../src/models.ts";
 
 const MODELS = ticketModels(undefined, modelSettings({})); // spec and plan strong (opus), build balanced (sonnet)
@@ -122,4 +122,32 @@ test("ticket names: a readable slug of the title plus the end of the id, for the
   assert.equal(ticket.branch, "agent/fix-add-650a");
   assert.equal(git(worktree, "branch", "--show-current"), "agent/fix-add-650a");
   assert.equal(path.basename(dir), "2026-12-11-fix-add-650a");
+});
+
+test("reviewDiff: the ticket's change, committed or not, new files included, the audit trail left out", () => {
+  const { repo, worktree, store, ticket } = fixture();
+  fs.writeFileSync(path.join(worktree, "math.js"), "export const add = (a, b) => a + b;\n");
+  fs.mkdirSync(path.join(worktree, "test"));
+  fs.writeFileSync(path.join(worktree, "test", "math.test.js"), "assert(add(2, 3) === 5);\n");
+  recordArtifacts(store, ticket.id, "plan approved"); // a commit on the branch, under docs/agentic
+  // The repo moves on meanwhile: its new commit isn't part of the ticket's change.
+  fs.writeFileSync(path.join(repo, "other.js"), "x\n");
+  git(repo, "add", "-A");
+  git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "other");
+  const diff = reviewDiff(repo, worktree);
+  assert.match(diff, /-export const add = \(a, b\) => a - b;\n\+export const add = \(a, b\) => a \+ b;/);
+  assert.match(diff, /\+\+\+ b\/test\/math\.test\.js\n\+assert\(add\(2, 3\) === 5\);/, "a new file, which git diff alone doesn't show");
+  assert.doesNotMatch(diff, /docs\/agentic|other\.js/);
+  assert.match(reviewDiff(repo, worktree, 40), /\[The diff is cut here: \d+ characters in all/);
+});
+
+test("review.md: each round with its verdict and who reviewed", () => {
+  const { store, ticket, add } = fixture();
+  assert.equal(renderReviews(ticket, store.listItems(ticket.id)), null, "no review yet: no file");
+  const ran = { tier: "strong", effort: "high", model: "opus" };
+  add("review", "Misses AC2.\n\n### Blocking\n\n- **No negatives**", { round: 1, blocking: 1, ...ran });
+  add("review", "Does what the spec says.\n\nNo findings.", { round: 2, blocking: 0, ...ran });
+  const md = renderReviews(ticket, store.listItems(ticket.id))!;
+  assert.match(md, /## Round 1: 1 blocking, sent back to the build\n\n.* · strong \(high\), opus\n\nMisses AC2\./);
+  assert.match(md, /## Round 2: passed/);
 });

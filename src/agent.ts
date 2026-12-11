@@ -3,10 +3,10 @@ import type { EventEmitter } from "node:events";
 import type { Options, PermissionResult, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { RunCheck } from "./checks.ts";
 import { modelFor } from "./models.ts";
-import { decide } from "./permissions.ts";
+import { changesTest, decide } from "./permissions.ts";
 import {
-  buildPrompt, fixPrompt, PHASE_TOOLS, PLAN_SCHEMA, planFromSpecPrompt, revisePrompt, SPEC_SCHEMA,
-  type PlanOutput, type SpecOutput,
+  buildPrompt, fixPrompt, PHASE_TOOLS, PLAN_SCHEMA, planFromSpecPrompt, renderReview, REVIEW_SCHEMA, reviewFixPrompt,
+  reviewPrompt, revisePrompt, SPEC_SCHEMA, type Handoff, type PlanOutput, type ReviewOutput, type SpecOutput,
 } from "./phases.ts";
 import type { Item, ItemKind, Phase, Status, Store, Ticket } from "./store.ts";
 
@@ -31,6 +31,13 @@ export interface RunnerDeps {
   maxFixRounds: number;
   /** Writes and commits the ticket's audit artifacts (see artifacts.ts). */
   recordArtifacts: (ticketId: string, milestone: string) => void;
+  /**
+   * After the checks pass, a reviewer in a new session reads the change. Blocking findings go back to the build,
+   * at most maxRounds times, then the ticket waits for you. Without this (tests) a passing build is done.
+   */
+  review?: { maxRounds: number; diff: (ticket: Ticket) => string };
+  /** Files a fix run may change only with your approval (see permissions.ts). */
+  testPatterns?: RegExp[];
 }
 
 interface Job {
@@ -38,6 +45,9 @@ interface Job {
   prompt: string;
   resume: boolean;
   fixRound: number; // 0 for runs you started; n for the agent's nth attempt to fix failing checks
+  reviewRound: number; // reviews that sent the work back so far, since you last started it
+  fix: boolean; // a run fixing failing checks or review findings: changing a test asks you
+  phase?: "review"; // the reviewer's run; otherwise the ticket's phase
 }
 
 interface Pending {
@@ -55,10 +65,11 @@ export type Runner = ReturnType<typeof createRunner>;
  * Runs one ticket at a time (shortcut: serial queue, a later step adds a concurrency limit).
  * Emits "ticket" (Ticket), "item" (Item) and "delta" ({ticketId, kind, text}) on `events`.
  */
-const RECORDED = ["done", "failed", "cancelled", "checks_failed"];
-const OUTPUT_SCHEMA: Partial<Record<Phase, Record<string, unknown>>> = { spec: SPEC_SCHEMA, plan: PLAN_SCHEMA };
+const RECORDED = ["done", "failed", "cancelled", "checks_failed", "review_failed"];
+const OUTPUT_SCHEMA: Partial<Record<Phase | "review", Record<string, unknown>>> = { spec: SPEC_SCHEMA, plan: PLAN_SCHEMA, review: REVIEW_SCHEMA };
 
-export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, runCheck, maxFixRounds, recordArtifacts }: RunnerDeps) {
+export function createRunner(deps: RunnerDeps) {
+  const { store, events, query, maxTurns, maxBudgetUsd, runCheck, maxFixRounds, recordArtifacts, review: reviewer, testPatterns = [] } = deps;
   const queue: Job[] = [];
   const pending = new Map<string, Pending>();
   let active: { ticketId: string; abort: AbortController } | null = null;
@@ -81,8 +92,8 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
     }
   }
 
-  function enqueue(ticketId: string, prompt: string, resume: boolean, fixRound = 0): void {
-    queue.push({ ticketId, prompt, resume, fixRound });
+  function enqueue(ticketId: string, prompt: string, resume: boolean, fixRound = 0, more: Partial<Pick<Job, "reviewRound" | "fix" | "phase">> = {}): void {
+    queue.push({ ticketId, prompt, resume, fixRound, reviewRound: 0, fix: fixRound > 0, ...more });
     setStatus(ticketId, "queued");
     pump();
   }
@@ -95,13 +106,16 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
     const ticket = store.getTicket(job.ticketId)!;
     const abort = new AbortController();
     active = { ticketId: ticket.id, abort };
-    setStatus(ticket.id, "running");
+    const phase = job.phase ?? ticket.phase;
+    // The review is a session of its own on the side: the build's session (which fix runs resume) stays the ticket's.
+    const side = phase === "review";
+    setStatus(ticket.id, side ? "reviewing" : "running");
     let sessionId = ticket.sessionId;
-    const fresh = !(job.resume && ticket.sessionId);
+    const fresh = side || !(job.resume && ticket.sessionId);
     // The SDK reports cost per session. A new session starts from what the ticket has spent so far.
     const priorCost = fresh ? ticket.costUsd : ticket.priorCostUsd;
-    if (fresh) store.updateTicket(ticket.id, { priorCostUsd: priorCost });
-    const { tier, effort, model } = modelFor(ticket.models, ticket.phase, job.fixRound, maxFixRounds);
+    if (fresh && !side) store.updateTicket(ticket.id, { priorCostUsd: priorCost });
+    const { tier, effort, model } = modelFor(ticket.models, phase, job.fixRound, maxFixRounds);
     const ran = { tier, effort, model }; // on every result and document card: what did this
     let gotResult = false;
     let builtOk = false;
@@ -115,7 +129,7 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
           model,
           effort,
           resume: fresh ? undefined : ticket.sessionId!,
-          tools: PHASE_TOOLS[ticket.phase],
+          tools: PHASE_TOOLS[phase],
           permissionMode: "default",
           // No user/project settings: their allow-rules would be checked before canUseTool and skip our gate.
           settingSources: [],
@@ -124,11 +138,13 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
           strictMcpConfig: true,
           mcpServers: {},
           // Spec and plan runs end in structured output: the document (and, for the plan, the check command).
-          outputFormat: OUTPUT_SCHEMA[ticket.phase] && { type: "json_schema", schema: OUTPUT_SCHEMA[ticket.phase]! },
+          outputFormat: OUTPUT_SCHEMA[phase] && { type: "json_schema", schema: OUTPUT_SCHEMA[phase]! },
           canUseTool: (tool, input, { signal }) =>
-            decide(tool, input, ticket.worktree) === "allow"
-              ? Promise.resolve({ behavior: "allow" })
-              : ask(ticket.id, tool, input, signal),
+            job.fix && changesTest(tool, input, ticket.worktree, testPatterns)
+              ? ask(ticket.id, tool, input, signal, "A fix run wants to change a test")
+              : decide(tool, input, ticket.worktree) === "allow"
+                ? Promise.resolve({ behavior: "allow" })
+                : ask(ticket.id, tool, input, signal),
           includePartialMessages: true,
           maxTurns,
           maxBudgetUsd,
@@ -137,14 +153,14 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
       });
 
       for await (const msg of messages) {
-        if ("session_id" in msg && msg.session_id && msg.session_id !== sessionId) {
+        if (!side && "session_id" in msg && msg.session_id && msg.session_id !== sessionId) {
           sessionId = msg.session_id;
           store.updateTicket(ticket.id, { sessionId });
         }
         const delta = toDelta(msg);
         if (delta) events.emit("delta", { ticketId: ticket.id, ...delta });
         // A spec or plan run that succeeds ends in a document for review, not in "Completed."
-        const docReady = msg.type === "result" && msg.subtype === "success" && ticket.phase !== "build";
+        const docReady = msg.type === "result" && msg.subtype === "success" && phase !== "build";
         for (const item of toItems(msg)) {
           if (docReady && item.kind === "result") continue;
           addItem(ticket.id, item.kind === "result" || item.kind === "error" ? { ...item, meta: { ...item.meta, ...ran } } : item);
@@ -152,8 +168,13 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
         if (msg.type === "result") {
           gotResult = true;
           // total_cost_usd already includes earlier turns of a resumed session, so assign rather than add.
-          store.updateTicket(ticket.id, { costUsd: priorCost + msg.total_cost_usd });
-          if (docReady && ticket.phase === "spec") {
+          // A side session's cost also counts as "earlier" for the next run in the build's session.
+          const before = store.getTicket(ticket.id)!.priorCostUsd;
+          store.updateTicket(ticket.id, { costUsd: priorCost + msg.total_cost_usd, ...(side && { priorCostUsd: before + msg.total_cost_usd }) });
+          if (side) {
+            if (docReady) reviewed(ticket.id, msg.structured_output, job.reviewRound, { costUsd: msg.total_cost_usd, turns: msg.num_turns, ...ran });
+            else setStatus(ticket.id, "review_failed");
+          } else if (docReady && phase === "spec") {
             // The run ends at the spec; approving starts a new run in the same session, which plans.
             const out = (msg.structured_output ?? {}) as Partial<SpecOutput>;
             const text = (typeof out.spec === "string" ? out.spec : msg.result).trim() || "(The agent returned no spec text.)";
@@ -174,7 +195,7 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
         }
       }
       if (!gotResult) failure = "Agent stopped without a result.";
-      if (builtOk) await verify(store.getTicket(ticket.id)!, job.fixRound, abort.signal);
+      if (builtOk) await verify(store.getTicket(ticket.id)!, job.fixRound, job.reviewRound, abort.signal);
     } catch (err) {
       // After an error result the SDK also throws; the result item already says what went wrong.
       if (!gotResult) failure = err instanceof Error ? err.message : String(err);
@@ -196,27 +217,64 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
   }
 
   /**
-   * Runs the agreed checks after a successful build run. Pass: done. Fail: the agent gets the output
+   * Runs the agreed checks after a successful build run. Pass: on to the review. Fail: the agent gets the output
    * and another run to fix it, until maxFixRounds; then the ticket waits for you.
    */
-  async function verify(ticket: Ticket, fixRound: number, signal: AbortSignal): Promise<void> {
+  async function verify(ticket: Ticket, fixRound: number, reviewRound: number, signal: AbortSignal): Promise<void> {
     const command = ticket.checkCommand;
-    if (!command) return void setStatus(ticket.id, "done");
+    if (!command) return startReview(ticket, reviewRound);
     setStatus(ticket.id, "checking");
     const r = await runCheck(command, ticket.worktree, signal);
     if (signal.aborted) return void setStatus(ticket.id, "cancelled");
     const passed = r.exitCode === 0 && !r.timedOut;
     const meta = { command, passed, exitCode: r.exitCode, timedOut: r.timedOut, durationMs: r.durationMs, fixRound };
     addItem(ticket.id, { kind: "check", text: r.output.slice(-16_000), meta });
-    if (passed) setStatus(ticket.id, "done");
+    if (passed) startReview(ticket, reviewRound);
     else if (fixRound >= maxFixRounds) setStatus(ticket.id, "checks_failed");
-    else enqueue(ticket.id, fixPrompt(command, r), true, fixRound + 1);
+    else enqueue(ticket.id, fixPrompt(command, r), true, fixRound + 1, { reviewRound });
+  }
+
+  /** What a new session starts from: the approved spec (or the request when there was none) and the plan. */
+  function handoff(ticketId: string): Handoff {
+    const items = store.listItems(ticketId);
+    const doc = (kind: string) => items.findLast((i) => i.kind === kind)?.text;
+    return { spec: doc("spec"), request: store.getTicket(ticketId)!.prompt, plan: doc("plan") ?? "" };
+  }
+
+  /** The checks passed (or there are none): queue the reviewer on the change. Nothing changed: nothing to review. */
+  function startReview(ticket: Ticket, reviewRound: number): void {
+    if (!reviewer) return void setStatus(ticket.id, "done");
+    let diff: string;
+    try {
+      diff = reviewer.diff(ticket);
+    } catch (err) {
+      addItem(ticket.id, { kind: "error", text: `Could not collect the change for review: ${err instanceof Error ? err.message : err}`, meta: {} });
+      return void setStatus(ticket.id, "review_failed");
+    }
+    if (!diff.trim()) return void setStatus(ticket.id, "done");
+    enqueue(ticket.id, reviewPrompt(handoff(ticket.id), diff, ticket.checkCommand ?? ""), false, 0, { phase: "review", reviewRound });
+  }
+
+  /** The reviewer's verdict. Blocking findings go back to the build's session, until maxRounds; then it waits for you. */
+  function reviewed(ticketId: string, output: unknown, reviewRound: number, meta: Record<string, unknown>): void {
+    const out = output as Partial<ReviewOutput> | undefined;
+    if (typeof out?.summary !== "string" || !Array.isArray(out.findings)) {
+      addItem(ticketId, { kind: "error", text: "The reviewer returned no findings list.", meta });
+      return void setStatus(ticketId, "review_failed");
+    }
+    const review = { summary: out.summary, findings: out.findings };
+    const blocking = review.findings.filter((f) => f.severity === "blocking");
+    addItem(ticketId, { kind: "review", text: renderReview(review), meta: { ...meta, round: reviewRound + 1, findings: review.findings, blocking: blocking.length } });
+    if (!blocking.length) setStatus(ticketId, "done");
+    else if (reviewRound >= reviewer!.maxRounds) setStatus(ticketId, "review_failed");
+    else enqueue(ticketId, reviewFixPrompt(blocking), true, 0, { reviewRound: reviewRound + 1, fix: true });
   }
 
   /** Parks the agent until the human answers via answer(); the abort signal (cancel) settles it too. */
-  function ask(ticketId: string, tool: string, input: Record<string, unknown>, signal: AbortSignal): Promise<PermissionResult> {
+  function ask(ticketId: string, tool: string, input: Record<string, unknown>, signal: AbortSignal, why = ""): Promise<PermissionResult> {
     const id = randomUUID();
-    const request = addItem(ticketId, { kind: "request", text: describe(tool, input), meta: { tool, input, state: "pending" } }, id);
+    const text = why ? `${why}. ${describe(tool, input)}` : describe(tool, input);
+    const request = addItem(ticketId, { kind: "request", text, meta: { tool, input, state: "pending", ...(why && { why }) } }, id);
     setStatus(ticketId, "needs_input");
 
     return new Promise((resolve) => {
@@ -282,10 +340,7 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
       store.updateTicket(ticketId, { phase: "build", checkCommand });
       addItem(ticketId, { kind: "user", text: approved, meta: {} });
       record(ticketId, "plan approved");
-      const items = store.listItems(ticketId);
-      const doc = (kind: string) => items.findLast((i) => i.kind === kind)?.text;
-      const handoff = { spec: doc("spec"), request: store.getTicket(ticketId)!.prompt, plan: doc("plan") ?? "" };
-      enqueue(ticketId, buildPrompt(feedback, checkCommand, handoff), false);
+      enqueue(ticketId, buildPrompt(feedback, checkCommand, handoff(ticketId)), false);
     }
     return true;
   }
@@ -298,8 +353,8 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
   function cancel(ticketId: string): boolean {
     const status = store.getTicket(ticketId)?.status;
     // Resting states: nothing runs, so there's nothing to abort.
-    if (status === "spec_review" || status === "plan_review" || status === "checks_failed") {
-      if (status !== "checks_failed") setDocState(ticketId, status === "spec_review" ? "spec" : "plan", "cancelled");
+    if (status === "spec_review" || status === "plan_review" || status === "checks_failed" || status === "review_failed") {
+      if (status === "spec_review" || status === "plan_review") setDocState(ticketId, status === "spec_review" ? "spec" : "plan", "cancelled");
       setStatus(ticketId, "cancelled");
       record(ticketId, "cancelled");
       return true;
