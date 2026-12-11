@@ -50,7 +50,7 @@ export const checks = (settings: CheckSettings): FeatureFactory => (core) => ({
 | `PhaseDef` (name, tools, schema, `ownSession`, `onSuccess`) | a `sealed interface Phase` would close the set; here it is open data, because features add phases |
 | `on: { milestone, settled, … }` | Spring `ApplicationEventPublisher` listeners, run in a fixed order (registration order) |
 | `afterBuild(ctx)` + `ctx.next()` | a chain of responsibility, like a servlet `FilterChain.doFilter` |
-| `decide` | a chain of `AccessDecisionVoter`s: the first feature that answers wins, then the core's rule, then you are asked |
+| `decide` | a chain of `AccessDecisionVoter`s that can only vote "ask": the first feature that answers wins, then the core's rule, then you are asked |
 | `core.feature("checks")?.setCommand(…)` | an optional bean (`ObjectProvider<Checks>.ifAvailable`): gates works without checks |
 
 ### Statuses: a runtime registry, not a union type
@@ -66,6 +66,13 @@ TypeScript has a way to keep the compile-time check: *declaration merging*. Each
 - **After a build:** checks, then review. The review starts only when checks pass.
 - **When a run ends:** the milestone (artifacts commits the audit trail), then `settled` (ship opens the PR). The PR therefore contains the final audit commit. `test/lab.test.ts` checks this order.
 - **Permission rules:** checks' "a fix wants to change a test" comes before the core's "inside the worktree".
+
+### What a feature can't break
+
+- **A feature can only make a tool call ask you.** It can never allow one. If features could allow, a rule placed before the core's would skip "nothing under `.git`, nothing outside the worktree".
+- **A phase no installed feature runs fails the ticket.** Remove gates and a ticket still in its spec phase gets an error card instead of a run. Running that phase as a build would hand it Edit, Write and Bash.
+- **A hook that throws is logged.** The other features' handlers, the queue and the server keep going.
+- **A ticket with no model for a phase** (one from before the phase existed) runs on today's default for it.
 
 ### What stays the core's
 

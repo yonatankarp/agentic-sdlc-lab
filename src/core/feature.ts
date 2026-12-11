@@ -22,7 +22,7 @@ export interface Feature {
   phases?: PhaseDef[];
   /** What runs after a build succeeds, in feature order (checks, then review); each passes on with next(). */
   afterBuild?: (ctx: StepContext) => void | Promise<void>;
-  /** A tool call's permission: the first feature to answer wins, then the core's rules, then it asks you. */
+  /** A rule that makes a tool call ask you (with why). The first feature to answer wins; none: the core's rule. */
   decide?: (call: ToolCall) => Decision | undefined;
   /** How a new ticket starts: the first feature to answer wins; none: the request goes straight to the build. */
   begin?: (ticket: Ticket, request: { prompt: string; body: Record<string, unknown> }) => { phase: string; prompt: string } | undefined;
@@ -150,7 +150,10 @@ export interface ToolCall {
   job: Job;
 }
 
-/** Allow it, or ask you (with why, shown on the request). `how` names it in the Debug tab. */
-export type Decision = { allow: true; how: string } | { ask: string; how: string };
+/**
+ * Ask you, with why (shown on the request; "" for none). `how` names it in the Debug tab. A feature can't allow:
+ * allowing before the core's rule would skip it (.git, paths outside the worktree).
+ */
+export type Decision = { ask: string; how: string };
 
 export type { PermissionResult };

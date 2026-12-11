@@ -80,3 +80,21 @@ test("a feature from outside the core: its phase, status, fields, route and hook
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(seen.slice(-2), ["milestone done", "settled done"], "the milestone (the audit commit) before settled (ship)");
 });
+
+test("a phase no installed feature runs fails its ticket (never a build with write tools); the queue goes on", async () => {
+  const store = openStore(":memory:");
+  const events = new EventEmitter();
+  const tools: (string[] | undefined)[] = [];
+  const query: QueryFn = ({ options }) => (tools.push(options.tools as string[]), once({ prompt: "", options }));
+  const lab = createLab({ store, events, query, maxTurns: 1, maxBudgetUsd: 1, features: [(core) => ({ name: "broken", on: { runStart: () => { throw new Error("boom"); } } })] });
+  store.createTicket(ticket("t-spec", "spec")); // gates isn't installed
+  store.createTicket({ ...ticket("t-2"), models: {} }); // from before the build had a model of its own
+  const failed = settledAs(events, "failed");
+  const done = settledAs(events, "done");
+  lab.enqueue("t-spec", "p");
+  lab.enqueue("t-2", "p");
+  await Promise.all([failed, done]);
+  assert.match(store.listItems("t-spec").find((i) => i.kind === "error")!.text, /No installed feature runs the "spec" phase/);
+  assert.equal(tools.length, 1, "only the build ran");
+  assert.equal(store.listItems("t-2").at(-1)!.meta.model, "sonnet", "no model on the ticket: today's default");
+});

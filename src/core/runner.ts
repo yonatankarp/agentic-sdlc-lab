@@ -3,7 +3,7 @@ import type { EventEmitter } from "node:events";
 import type { Options, PermissionResult, SDKMessage, SDKResultSuccess } from "@anthropic-ai/claude-agent-sdk";
 import type { Core, Feature, FeatureFactory, Hooks, Job, JobOptions, NewItem, PhaseDef, Run, StepContext } from "./feature.ts";
 import type { Route } from "./http.ts";
-import { modelSettings } from "./models.ts";
+import { type ModelChoice, modelSettings } from "./models.ts";
 import { decide, TOOLS } from "./permissions.ts";
 import { describe, toDelta, toItems } from "./sdk.ts";
 import { CORE_STATUSES, type StatusInfo } from "./statuses.ts";
@@ -56,8 +56,15 @@ export function createLab(deps: LabDeps) {
   const statuses: Record<string, StatusInfo> = { ...CORE_STATUSES };
   const phases = new Map<string, PhaseDef>([["build", BUILD]]);
   const features: Feature[] = [];
+  // One feature's failing handler must not stop the others, the queue, or the server.
   const hook = <K extends keyof Hooks>(name: K, ...args: Parameters<NonNullable<Hooks[K]>>) => {
-    for (const f of features) (f.on?.[name] as ((...a: unknown[]) => void) | undefined)?.(...args);
+    for (const f of features) {
+      try {
+        (f.on?.[name] as ((...a: unknown[]) => void) | undefined)?.(...args);
+      } catch (err) {
+        console.error(`Feature ${f.name}, ${name}: ${err instanceof Error ? err.stack : err}`);
+      }
+    }
   };
 
   const view = (t: Ticket) => Object.assign({ ...t }, ...features.map((f) => f.fields?.(t) ?? {}));
@@ -119,29 +126,41 @@ export function createLab(deps: LabDeps) {
   store.knowPhases(ordered);
   core.models = modelSettings(deps.env ?? {}, ordered);
 
+  /** The ticket's choice for the phase; a ticket from before the phase existed gets today's default. */
+  function modelOf(ticket: Ticket, phase: string): ModelChoice {
+    const chosen = ticket.models[phase];
+    if (chosen) return chosen;
+    const d = core.models.defaults[phase] ?? core.models.defaults.build;
+    return { ...d, model: core.models.tiers[d.tier] };
+  }
+
   async function run(job: Job): Promise<void> {
     const ticket = store.getTicket(job.ticketId)!;
     const abort = new AbortController();
-    const phase = phases.get(job.phase ?? ticket.phase) ?? BUILD;
-    const side = !!phase.ownSession;
-    active = { ticketId: ticket.id, abort, running: phase.running ?? "running" };
-    setStatus(ticket.id, active.running);
-    let sessionId = ticket.sessionId;
-    const fresh = side || !(job.resume && ticket.sessionId);
-    // The SDK reports cost per session. A new session starts from what the ticket has spent so far.
-    const priorCost = fresh ? ticket.costUsd : ticket.priorCostUsd;
-    if (fresh && !side) store.updateTicket(ticket.id, { priorCostUsd: priorCost });
-    const model = ticket.models[job.modelOf ?? phase.name] ?? ticket.models[phase.name];
-    const ran = { tier: model.tier, effort: model.effort, model: model.model }; // on every result and document card: what did this
-    const sessionCostBefore = fresh ? 0 : ticket.costUsd - ticket.priorCostUsd; // total_cost_usd counts the whole session
-    const r: Run = { ticket, job, phase, fresh, model: ran, sessionCostBefore, signal: abort.signal };
-    hook("runStart", r);
-    const decided = (id: string, how: string) => (res: PermissionResult) => (hook("decision", r, id, res.behavior === "allow" ? how : `${how}: denied`), res);
+    active = { ticketId: ticket.id, abort, running: "running" };
     let gotResult = false;
     let success: SDKResultSuccess | null = null;
     let failure: string | null = null;
 
     try {
+      // A phase no installed feature runs fails the run: running it as a build would hand a read-only phase write tools.
+      const phase = phases.get(job.phase ?? ticket.phase);
+      if (!phase) throw new Error(`No installed feature runs the "${job.phase ?? ticket.phase}" phase`);
+      const side = !!phase.ownSession;
+      active.running = phase.running ?? "running";
+      setStatus(ticket.id, active.running);
+      let sessionId = ticket.sessionId;
+      const fresh = side || !(job.resume && ticket.sessionId);
+      // The SDK reports cost per session. A new session starts from what the ticket has spent so far.
+      const priorCost = fresh ? ticket.costUsd : ticket.priorCostUsd;
+      if (fresh && !side) store.updateTicket(ticket.id, { priorCostUsd: priorCost });
+      const model = (job.modelOf && ticket.models[job.modelOf]) || modelOf(ticket, phase.name);
+      const ran = { tier: model.tier, effort: model.effort, model: model.model }; // on every result and document card: what did this
+      const sessionCostBefore = fresh ? 0 : ticket.costUsd - ticket.priorCostUsd; // total_cost_usd counts the whole session
+      const r: Run = { ticket, job, phase, fresh, model: ran, sessionCostBefore, signal: abort.signal };
+      hook("runStart", r);
+      const decided = (id: string, how: string) => (res: PermissionResult) => (hook("decision", r, id, res.behavior === "allow" ? how : `${how}: denied`), res);
+
       const messages = query({
         prompt: job.prompt,
         options: {
@@ -159,11 +178,12 @@ export function createLab(deps: LabDeps) {
           mcpServers: {},
           // A phase that ends in a document or findings: structured output.
           outputFormat: phase.schema && { type: "json_schema", schema: phase.schema },
-          // The features' rules first (a fix run changing a test asks you), then the core's, then you.
+          // The features' rules first: they can only make a call ask you (a fix changing a test), never skip the
+          // core's rule. Then the core's rule, then you.
           canUseTool: (tool, input, { signal, toolUseID }) => {
             for (const f of features) {
               const d = f.decide?.({ tool, input, ticket, job });
-              if (d) return "allow" in d ? Promise.resolve({ behavior: "allow" as const }).then(decided(toolUseID, d.how)) : ask(ticket.id, tool, input, signal, d.ask).then(decided(toolUseID, d.how));
+              if (d) return ask(ticket.id, tool, input, signal, d.ask).then(decided(toolUseID, d.how));
             }
             return decide(tool, input, ticket.worktree) === "allow"
               ? Promise.resolve({ behavior: "allow" as const }).then(decided(toolUseID, "allowed by rule"))

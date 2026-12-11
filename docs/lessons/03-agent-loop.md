@@ -2,7 +2,7 @@
 
 The step write-ups in [`docs/steps/`](../steps/) say what each step built and why. The lessons read existing code line by line, for someone who knows Kotlin better than TypeScript. Line links point at the code as of tag `step-02b`.
 
-This one covers [`src/agent.ts`](../../src/agent.ts): the stream of messages, the queue, the approval wait (the heart of the file), and how the tests stand in for the SDK.
+This one covers [`src/agent.ts`](https://github.com/yonatankarp/agentic-sdlc-lab/blob/step-02b/src/agent.ts) (since step 06f: `src/core/runner.ts`): the stream of messages, the queue, the approval wait (the heart of the file), and how the tests stand in for the SDK.
 
 ## 1. `query()` is a stream: think `Flow<SDKMessage>`
 
