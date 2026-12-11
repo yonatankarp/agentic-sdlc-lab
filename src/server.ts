@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createRunner, type Answer } from "./agent.ts";
+import { recordArtifacts } from "./artifacts.ts";
 import { createCheckRunner } from "./checks.ts";
 import { planPrompt } from "./phases.ts";
 import { hasApiToken, isAllowedRequest, loadOrCreateTokenHash } from "./guard.ts";
@@ -47,6 +48,7 @@ const runner = createRunner({
     timeoutMs: Number(process.env.CHECK_TIMEOUT_MIN ?? 15) * 60_000,
   }),
   maxFixRounds: Number(process.env.MAX_FIX_ROUNDS ?? 3),
+  recordArtifacts: (ticketId, milestone) => recordArtifacts(store, ticketId, milestone),
 });
 
 const PUBLIC = path.join(import.meta.dirname, "..", "public");
@@ -137,6 +139,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
     const ticket: Ticket = { id, title, prompt, model, status: "queued", phase: "plan", branch, worktree, sessionId: null, checkCommand: null, costUsd: 0, createdAt: Date.now() };
     store.createTicket(ticket);
     runner.addItem(id, { kind: "user", text: prompt, meta: {} });
+    runner.record(id, "ticket created");
     runner.enqueue(id, planPrompt(prompt), false);
     return send(res, 201, store.getTicket(id));
   }
