@@ -23,54 +23,10 @@ export function artifactDir(ticket: Ticket): string {
 const when = (ms: number) => new Date(ms).toISOString().replace("T", " ").slice(0, 19) + " UTC";
 
 /** A fence longer than any backtick run inside, so agent output can't close it early. */
-function fenced(text: string): string {
+export function fenced(text: string): string {
   const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
   const fence = "`".repeat(longest + 1);
   return `${fence}\n${text.replace(/\n$/, "")}\n${fence}`;
-}
-
-/**
- * The intent template, from the playbook's intent.md. You fill what you know; empty sections are dropped.
- * A repo can commit its own at INTENT_TEMPLATE_PATH, like an organization's agreed template.
- */
-export const INTENT_TEMPLATE = ["Problem", "Proposed outcome", "Affected users and systems", "Constraints", "Open questions"]
-  .map((h) => `## ${h}\n\n`)
-  .join("\n");
-export const INTENT_TEMPLATE_PATH = path.join(ARTIFACTS_ROOT, "templates", "intent.md");
-
-/** The repo's committed template (HEAD, so an agent's uncommitted or unmerged edits don't count), else the built-in. */
-export function intentTemplate(repo: string): string {
-  try {
-    return execFileSync("git", [...GIT, "show", `HEAD:${INTENT_TEMPLATE_PATH}`], { cwd: repo, encoding: "utf8", stdio: "pipe" });
-  } catch {
-    return INTENT_TEMPLATE;
-  }
-}
-
-/**
- * Drops headings with nothing under them (unless a deeper heading follows), and their blank lines, so an
- * untouched template is empty. Everything else stays as written. Lines in code fences are never headings.
- */
-export function dropEmptySections(text: string): string {
-  const lines = text.split("\n");
-  let fence = false;
-  const level = lines.map((l) => {
-    if (/^\s*(```|~~~)/.test(l)) fence = !fence;
-    return fence ? 0 : (/^(#{1,6}) /.exec(l)?.[1].length ?? 0);
-  });
-  const out: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (level[i]) {
-      let j = i + 1;
-      while (j < lines.length && !level[j] && !lines[j].trim()) j++;
-      if (j === lines.length || (level[j] && level[j] <= level[i])) {
-        i = j - 1; // skip the heading and its blank lines
-        continue;
-      }
-    }
-    out.push(lines[i]);
-  }
-  return out.join("\n").trim();
 }
 
 export function renderIntent(t: Ticket): string {
@@ -143,7 +99,7 @@ export function renderApprovals(t: Ticket, items: Item[]): string | null {
 
 // The server's own commits: hooks off (a worktree can set core.hooksPath to files the agent wrote, and
 // post-commit hooks run even with --no-verify), no fsmonitor, no signing prompt. Its own identity, not yours.
-const GIT = [
+export const GIT = [
   "-c", "core.fsmonitor=false",
   "-c", "commit.gpgsign=false",
   "-c", "user.name=agentic-sdlc-lab",

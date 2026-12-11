@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { artifactDir, dropEmptySections, INTENT_TEMPLATE, INTENT_TEMPLATE_PATH, intentTemplate, recordArtifacts } from "../src/artifacts.ts";
+import { artifactDir, recordArtifacts } from "../src/artifacts.ts";
 import { openStore, type Item, type Ticket } from "../src/store.ts";
 import { createWorktree, slugify, ticketName } from "../src/worktree.ts";
 
@@ -119,32 +119,4 @@ test("ticket names: a readable slug of the title plus the end of the id, for the
   assert.equal(ticket.branch, "agent/fix-add-650a");
   assert.equal(git(worktree, "branch", "--show-current"), "agent/fix-add-650a");
   assert.equal(path.basename(dir), "2026-12-11-fix-add-650a");
-});
-
-test("the intent template: the built-in five sections, or the repo's committed own", () => {
-  const { repo, worktree } = fixture();
-  assert.deepEqual(INTENT_TEMPLATE.match(/^## .*/gm), ["## Problem", "## Proposed outcome", "## Affected users and systems", "## Constraints", "## Open questions"]);
-  assert.equal(intentTemplate(repo), INTENT_TEMPLATE);
-
-  const own = "## Problem\n\n## Risk class\n\n";
-  fs.mkdirSync(path.join(repo, path.dirname(INTENT_TEMPLATE_PATH)), { recursive: true });
-  fs.writeFileSync(path.join(repo, INTENT_TEMPLATE_PATH), own);
-  assert.equal(intentTemplate(repo), INTENT_TEMPLATE, "uncommitted: doesn't count yet");
-  git(repo, "add", "-A");
-  git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "our template");
-  assert.equal(intentTemplate(repo), own);
-  assert.equal(intentTemplate(worktree), INTENT_TEMPLATE, "a ticket branch made before it still has the old one");
-});
-
-test("empty sections are dropped; an untouched template is nothing", () => {
-  assert.equal(dropEmptySections(INTENT_TEMPLATE), "");
-  assert.equal(dropEmptySections("   "), "");
-  assert.equal(
-    dropEmptySections("## Problem\nadd() subtracts.\n\n## Proposed outcome\n\n## Constraints\nNo new deps.\n\n## Open questions\n\n"),
-    "## Problem\nadd() subtracts.\n\n## Constraints\nNo new deps.",
-  );
-  assert.equal(dropEmptySections("Just fix add()."), "Just fix add().", "free text without the template is fine");
-  assert.equal(dropEmptySections("## Problem\n### Detail\nsome text\n"), "## Problem\n### Detail\nsome text", "a parent of a filled subsection stays");
-  const code = "## Problem\nThe script fails:\n```sh\n# install\n# then build\nnpm ci\n```\n";
-  assert.equal(dropEmptySections(code), code.trim(), "a # comment in a code block isn't lost");
 });
