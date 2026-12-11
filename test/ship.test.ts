@@ -6,7 +6,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { modelSettings, ticketModels } from "../src/models.ts";
-import { branchOf, createShipper, githubOrigin, type Gh } from "../src/ship.ts";
+import { branchOf } from "../src/repos.ts";
+import { createShipper, githubOrigin, type Gh } from "../src/ship.ts";
 import { openStore, type Item, type Ticket } from "../src/store.ts";
 import { createWorktree, reviewDiff } from "../src/worktree.ts";
 

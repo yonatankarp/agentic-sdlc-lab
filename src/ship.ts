@@ -38,15 +38,7 @@ export function githubOrigin(repo: string): { owner: string; name: string } | nu
   }
 }
 
-/** The branch name behind `ref` at ticket creation: HEAD's branch (null if detached), or a clone's default branch. */
-export function branchOf(repo: string, ref: string): string | null {
-  try {
-    const name = execFileSync("git", ["symbolic-ref", "--quiet", "--short", ref], { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim();
-    return ref === "HEAD" ? name : name.replace(/^origin\//, "");
-  } catch {
-    return null;
-  }
-}
+export type Shipper = ReturnType<typeof createShipper>;
 
 export function createShipper(deps: ShipDeps) {
   const { store, events, addItem } = deps;
