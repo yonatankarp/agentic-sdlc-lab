@@ -1,7 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
 
-export type Status = "queued" | "running" | "needs_input" | "plan_review" | "done" | "failed" | "interrupted" | "cancelled";
-export type ItemKind = "user" | "assistant" | "thinking" | "tool" | "request" | "plan" | "result" | "error";
+export type Status =
+  | "queued" | "running" | "needs_input" | "plan_review" | "checking" | "checks_failed"
+  | "done" | "failed" | "interrupted" | "cancelled";
+export type ItemKind = "user" | "assistant" | "thinking" | "tool" | "request" | "plan" | "check" | "result" | "error";
 /** plan: read-only, ends in a plan for review. build: may change code, ends in done. */
 export type Phase = "plan" | "build";
 
@@ -15,6 +17,8 @@ export interface Ticket {
   branch: string;
   worktree: string;
   sessionId: string | null;
+  /** Shell command that proves the work, agreed with the plan. null: not agreed yet; "": none. */
+  checkCommand: string | null;
   costUsd: number;
   createdAt: number;
 }
@@ -28,10 +32,10 @@ export interface Item {
   ts: number;
 }
 
-export type TicketPatch = Partial<Pick<Ticket, "status" | "phase" | "sessionId" | "costUsd">>;
+export type TicketPatch = Partial<Pick<Ticket, "status" | "phase" | "sessionId" | "checkCommand" | "costUsd">>;
 export type Store = ReturnType<typeof openStore>;
 
-const PATCH_COLUMNS = { status: "status", phase: "phase", sessionId: "session_id", costUsd: "cost_usd" } as const;
+const PATCH_COLUMNS = { status: "status", phase: "phase", sessionId: "session_id", checkCommand: "check_command", costUsd: "cost_usd" } as const;
 
 /**
  * Schema changes, in order. Never edit one that has shipped: add a new one.
@@ -63,6 +67,8 @@ const MIGRATIONS = [
    CREATE INDEX IF NOT EXISTS items_by_ticket ON items(ticket_id, seq);`,
   // 2 (step 02). Tickets from before the plan gate had no plan: they count as build phase.
   `ALTER TABLE tickets ADD COLUMN phase TEXT NOT NULL DEFAULT 'build';`,
+  // 3 (step 03). Older tickets never agreed on checks: NULL.
+  `ALTER TABLE tickets ADD COLUMN check_command TEXT;`,
 ];
 
 function migrate(db: DatabaseSync): void {
@@ -95,6 +101,7 @@ export function openStore(file: string) {
     branch: r.branch,
     worktree: r.worktree,
     sessionId: r.session_id,
+    checkCommand: r.check_command,
     costUsd: r.cost_usd,
     createdAt: r.created_at,
   });
@@ -110,9 +117,9 @@ export function openStore(file: string) {
   return {
     createTicket(t: Ticket): void {
       db.prepare(
-        `INSERT INTO tickets (id, title, prompt, model, status, phase, branch, worktree, session_id, cost_usd, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(t.id, t.title, t.prompt, t.model, t.status, t.phase, t.branch, t.worktree, t.sessionId, t.costUsd, t.createdAt);
+        `INSERT INTO tickets (id, title, prompt, model, status, phase, branch, worktree, session_id, check_command, cost_usd, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(t.id, t.title, t.prompt, t.model, t.status, t.phase, t.branch, t.worktree, t.sessionId, t.checkCommand, t.costUsd, t.createdAt);
     },
 
     getTicket(id: string): Ticket | undefined {
@@ -147,11 +154,14 @@ export function openStore(file: string) {
       return db.prepare(`SELECT * FROM items WHERE ticket_id = ? ORDER BY seq`).all(ticketId).map(toItem);
     },
 
-    /** After a restart nothing is running any more (plan_review is a resting state: nothing runs while you read): mark unfinished tickets and their open requests as stale. */
+    /**
+     * After a restart nothing is running any more: mark unfinished tickets and their open requests as stale.
+     * plan_review and checks_failed are resting states (nothing runs while they wait for you), so they stay.
+     */
     markInterrupted(): number {
       db.exec(`UPDATE items SET meta = json_set(meta, '$.state', 'expired')
                WHERE kind = 'request' AND json_extract(meta, '$.state') = 'pending'`);
-      const r = db.prepare(`UPDATE tickets SET status = 'interrupted' WHERE status IN ('queued', 'running', 'needs_input')`).run();
+      const r = db.prepare(`UPDATE tickets SET status = 'interrupted' WHERE status IN ('queued', 'running', 'needs_input', 'checking')`).run();
       return Number(r.changes);
     },
   };

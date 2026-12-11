@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createRunner, type Answer } from "./agent.ts";
+import { createCheckRunner } from "./checks.ts";
 import { planPrompt } from "./phases.ts";
 import { hasApiToken, isAllowedRequest, loadOrCreateTokenHash } from "./guard.ts";
 import { openStore, type Ticket } from "./store.ts";
@@ -14,7 +15,8 @@ import { assertGitRepo, createWorktree } from "./worktree.ts";
 
 const PORT = Number(process.env.PORT ?? 3457);
 const MODELS = ["haiku", "sonnet", "opus"];
-const FINISHED = ["done", "failed", "interrupted", "cancelled"];
+// Statuses that accept a follow-up message (checks_failed: "here's a hint, try again").
+const FINISHED = ["done", "failed", "interrupted", "cancelled", "checks_failed"];
 
 if (!process.env.TARGET_REPO) {
   console.error("Set TARGET_REPO to the git repository the agents should work on.");
@@ -37,6 +39,14 @@ const runner = createRunner({
   query,
   maxTurns: Number(process.env.MAX_TURNS ?? 30),
   maxBudgetUsd: Number(process.env.MAX_BUDGET_USD ?? 1),
+  // Fails closed: no sandbox for this OS (or its dependencies missing) and the server doesn't start.
+  runCheck: await createCheckRunner({
+    dataDir,
+    repo,
+    allowedDomains: (process.env.VERIFY_ALLOWED_DOMAINS ?? "").split(",").map((d) => d.trim()).filter(Boolean),
+    timeoutMs: Number(process.env.CHECK_TIMEOUT_MIN ?? 15) * 60_000,
+  }),
+  maxFixRounds: Number(process.env.MAX_FIX_ROUNDS ?? 3),
 });
 
 const PUBLIC = path.join(import.meta.dirname, "..", "public");
@@ -124,7 +134,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
     const model = typeof body.model === "string" && MODELS.includes(body.model) ? body.model : "sonnet";
     const id = `t-${Date.now().toString(36)}-${randomUUID().slice(0, 4)}`;
     const { branch, worktree } = createWorktree(repo, worktreeRoot, id);
-    const ticket: Ticket = { id, title, prompt, model, status: "queued", phase: "plan", branch, worktree, sessionId: null, costUsd: 0, createdAt: Date.now() };
+    const ticket: Ticket = { id, title, prompt, model, status: "queued", phase: "plan", branch, worktree, sessionId: null, checkCommand: null, costUsd: 0, createdAt: Date.now() };
     store.createTicket(ticket);
     runner.addItem(id, { kind: "user", text: prompt, meta: {} });
     runner.enqueue(id, planPrompt(prompt), false);
@@ -143,7 +153,9 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
     const body = await readJson(req);
     const approve = body.approve === true;
     const feedback = text(body.feedback, "feedback", 20_000, !approve); // sending a plan back needs a reason
-    if (!runner.reviewPlan(ticket.id, approve, feedback)) throw new HttpError(409, "The ticket has no plan waiting for review");
+    // As you edited it; "" = no checks; absent = the one the plan proposed.
+    const checkCommand = body.checkCommand === undefined ? undefined : text(body.checkCommand, "checkCommand", 2_000, false);
+    if (!runner.reviewPlan(ticket.id, approve, feedback, checkCommand)) throw new HttpError(409, "The ticket has no plan waiting for review");
     return send(res, 202, { ok: true });
   }
   if (req.method === "POST" && (match = m(/^\/api\/tickets\/([\w-]+)\/cancel$/))) {
@@ -181,9 +193,11 @@ server.listen(PORT, "127.0.0.1", () => {
     const link = `http://localhost:${PORT}/#token=${newToken}`;
     console.log(`Agentic SDLC lab: open this link once, your browser keeps the token:`);
     console.log(`  ${link}`);
-    // execFile passes the link as one argument, no shell: nothing in it is parsed as shell syntax.
-    // shortcut: `open` is macOS only; use xdg-open on Linux if this ever runs there.
-    if (process.env.OPEN_BROWSER === "1") execFile("open", [link], (err) => err && console.error(`Could not open the browser: ${err.message}`));
+    // execFile passes the link as one argument, no shell (on macOS and Linux): nothing in it is parsed as shell syntax.
+    // Each OS's own "open with the default app". On Windows, start is a cmd builtin ("" is the window title);
+    // cmd re-parses its arguments, which is safe here: the link is localhost plus a base64url token.
+    const [opener, ...args] = ({ darwin: ["open"], win32: ["cmd", "/c", "start", '""'] } as Record<string, string[]>)[process.platform] ?? ["xdg-open"];
+    if (process.env.OPEN_BROWSER === "1") execFile(opener, [...args, link], (err) => err && console.error(`Could not open the browser: ${err.message}`));
   } else {
     console.log(`Agentic SDLC lab on http://localhost:${PORT} (lost the token? delete ${tokenFile} and restart)`);
   }

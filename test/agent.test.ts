@@ -3,20 +3,36 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { createRunner, type QueryFn } from "../src/agent.ts";
+import type { CheckResult, RunCheck } from "../src/checks.ts";
 import { openStore, type Item, type Phase, type Status, type Ticket } from "../src/store.ts";
 
-function setup(script: (options: Options) => AsyncGenerator<SDKMessage>, phase: Phase = "build") {
+const PASS: CheckResult = { exitCode: 0, output: "all green", timedOut: false, durationMs: 5 };
+const FAIL: CheckResult = { exitCode: 1, output: "1 test failed: add(2, 3) expected 5, got -1", timedOut: false, durationMs: 5 };
+
+function setup(
+  script: (options: Options) => AsyncGenerator<SDKMessage>,
+  phase: Phase = "build",
+  { checkCommand = null as string | null, checks = [] as CheckResult[], runCheck = undefined as RunCheck | undefined, maxFixRounds = 3 } = {},
+) {
   const store = openStore(":memory:");
   const events = new EventEmitter();
   const calls: Options[] = [];
-  const query: QueryFn = ({ options }) => {
+  const prompts: string[] = [];
+  const query: QueryFn = ({ prompt, options }) => {
     calls.push(options);
+    prompts.push(prompt);
     return script(options);
   };
-  const runner = createRunner({ store, events, query, maxTurns: 5, maxBudgetUsd: 0.1 });
+  // Fake checks: answers from `checks` in order, the last one repeating.
+  const checkCalls: { command: string; worktree: string }[] = [];
+  const fakeCheck: RunCheck = async (command, worktree) => {
+    checkCalls.push({ command, worktree });
+    return checks[Math.min(checkCalls.length, checks.length) - 1] ?? PASS;
+  };
+  const runner = createRunner({ store, events, query, maxTurns: 5, maxBudgetUsd: 0.1, runCheck: runCheck ?? fakeCheck, maxFixRounds });
   const ticket: Ticket = {
     id: "t-1", title: "t", prompt: "p", model: "haiku", status: "queued", phase, branch: "agent/t-1",
-    worktree: "/tmp/wt-t-1", sessionId: null, costUsd: 0, createdAt: 0,
+    worktree: "/tmp/wt-t-1", sessionId: null, checkCommand, costUsd: 0, createdAt: 0,
   };
   store.createTicket(ticket);
   const deltas: unknown[] = [];
@@ -24,7 +40,7 @@ function setup(script: (options: Options) => AsyncGenerator<SDKMessage>, phase: 
   const statusIs = (s: Status) =>
     new Promise<void>((resolve) => events.on("ticket", (t: Ticket) => t.status === s && resolve()));
   const nextRequest = () => new Promise<Item>((resolve) => events.on("item", (i: Item) => i.kind === "request" && i.meta.state === "pending" && resolve(i)));
-  return { store, events, runner, calls, deltas, statusIs, nextRequest };
+  return { store, events, runner, calls, prompts, checkCalls, deltas, statusIs, nextRequest };
 }
 
 const msg = (m: unknown) => m as SDKMessage;
@@ -136,15 +152,19 @@ test("resume passes the stored session id", async () => {
 
 test("restart marks unfinished tickets and open requests as interrupted", () => {
   const store = openStore(":memory:");
-  const base = { title: "t", prompt: "p", model: "haiku", phase: "build" as const, branch: "b", worktree: "w", sessionId: null, costUsd: 0, createdAt: 0 };
+  const base = { title: "t", prompt: "p", model: "haiku", phase: "build" as const, branch: "b", worktree: "w", sessionId: null, checkCommand: null, costUsd: 0, createdAt: 0 };
   store.createTicket({ ...base, id: "a", status: "needs_input" });
   store.createTicket({ ...base, id: "b", status: "done" });
   store.createTicket({ ...base, id: "c", status: "plan_review", phase: "plan" });
+  store.createTicket({ ...base, id: "d", status: "checking" });
+  store.createTicket({ ...base, id: "e", status: "checks_failed" });
   store.saveItem({ id: "r", ticketId: "a", kind: "request", text: "Bash: ls", meta: { state: "pending" }, ts: 0 });
-  assert.equal(store.markInterrupted(), 1);
+  assert.equal(store.markInterrupted(), 2);
   assert.equal(store.getTicket("a")!.status, "interrupted");
   assert.equal(store.getTicket("b")!.status, "done");
   assert.equal(store.getTicket("c")!.status, "plan_review", "a plan waiting for review survives a restart");
+  assert.equal(store.getTicket("d")!.status, "interrupted", "a check that was running is gone");
+  assert.equal(store.getTicket("e")!.status, "checks_failed", "failed checks waiting for you survive");
   assert.equal(store.listItems("a")[0].meta.state, "expired");
 });
 
@@ -200,7 +220,7 @@ test("requesting changes re-runs planning with the feedback, still read-only", a
   const events = new EventEmitter();
   const calls: Options[] = [];
   const runner = createRunner({
-    store, events, maxTurns: 5, maxBudgetUsd: 0.1,
+    store, events, maxTurns: 5, maxBudgetUsd: 0.1, runCheck: async () => PASS, maxFixRounds: 3,
     query: ({ prompt, options }) => {
       seen.push(prompt);
       calls.push(options);
@@ -209,7 +229,7 @@ test("requesting changes re-runs planning with the feedback, still read-only", a
       })();
     },
   });
-  store.createTicket({ id: "t-1", title: "t", prompt: "p", model: "haiku", status: "queued", phase: "plan", branch: "b", worktree: "/tmp/w", sessionId: null, costUsd: 0, createdAt: 0 });
+  store.createTicket({ id: "t-1", title: "t", prompt: "p", model: "haiku", status: "queued", phase: "plan", branch: "b", worktree: "/tmp/w", sessionId: null, checkCommand: null, costUsd: 0, createdAt: 0 });
   const reviews = () => new Promise<void>((r) => events.once("ticket", function on(t: Ticket) { t.status === "plan_review" ? r() : events.once("ticket", on); }));
   let wait = reviews();
   runner.enqueue("t-1", "plan it", false);
@@ -235,4 +255,145 @@ test("cancelling while a plan waits closes the plan", async () => {
   assert.ok(runner.cancel("t-1"));
   assert.equal(store.getTicket("t-1")!.status, "cancelled");
   assert.equal(store.listItems("t-1").find((i) => i.kind === "plan")!.meta.state, "cancelled");
+});
+
+// ---- step 03: the plan agrees on a check command; checks run after the build; failures loop back ----
+
+const planResult = (checkCommand: string) =>
+  msg({ type: "result", subtype: "success", result: "{json}", structured_output: { plan: PLAN, checkCommand }, total_cost_usd: 0.01, num_turns: 2, session_id: "s-1" });
+
+test("planning returns structured output: the plan and a proposed check command", async () => {
+  const { store, runner, calls, statusIs } = setup(async function* () {
+    yield msg({ type: "assistant", message: { content: [{ type: "tool_use", name: "StructuredOutput", input: {} }] }, session_id: "s-1" });
+    yield planResult("  npm test  ");
+  }, "plan");
+  const review = statusIs("plan_review");
+  runner.enqueue("t-1", "plan it", false);
+  await review;
+
+  assert.equal((calls[0].outputFormat as { type: string }).type, "json_schema");
+  const items = store.listItems("t-1");
+  const plan = items.find((i) => i.kind === "plan")!;
+  assert.equal(plan.text, PLAN, "from structured_output, not the raw result string");
+  assert.equal(plan.meta.checkCommand, "npm test");
+  assert.ok(!items.some((i) => i.kind === "tool"), "the StructuredOutput call is the plan card, not a tool card");
+});
+
+test("approving saves the command as edited; the build is checked and passes", async () => {
+  let runs = 0;
+  const { store, runner, calls, prompts, checkCalls, statusIs } = setup(async function* () {
+    runs++;
+    yield runs === 1 ? planResult("npm test") : result(0.02);
+  }, "plan", { checks: [PASS] });
+  const review = statusIs("plan_review");
+  runner.enqueue("t-1", "plan it", false);
+  await review;
+
+  const done = statusIs("done");
+  assert.ok(runner.reviewPlan("t-1", true, "", "npm test -- --runInBand"));
+  await done;
+
+  assert.equal(calls[1].outputFormat, undefined, "only planning returns structured output");
+  assert.match(prompts[1], /npm test -- --runInBand/, "the build run knows which checks will run");
+  assert.deepEqual(checkCalls, [{ command: "npm test -- --runInBand", worktree: "/tmp/wt-t-1" }]);
+  assert.equal(store.getTicket("t-1")!.checkCommand, "npm test -- --runInBand");
+  const items = store.listItems("t-1");
+  assert.equal(items.find((i) => i.kind === "plan")!.meta.checkCommand, "npm test -- --runInBand");
+  const check = items.find((i) => i.kind === "check")!;
+  assert.equal(check.meta.passed, true);
+  assert.equal(check.text, "all green");
+});
+
+test("approving without a command field keeps the proposed one; an empty one turns checks off", async () => {
+  for (const [edited, expected] of [[undefined, "npm test"], ["", ""]] as const) {
+    let runs = 0;
+    const { store, runner, checkCalls, statusIs } = setup(async function* () {
+      runs++;
+      yield runs === 1 ? planResult("npm test") : result(0.02);
+    }, "plan");
+    const review = statusIs("plan_review");
+    runner.enqueue("t-1", "plan it", false);
+    await review;
+    const done = statusIs("done");
+    runner.reviewPlan("t-1", true, "", edited);
+    await done;
+    assert.equal(store.getTicket("t-1")!.checkCommand, expected);
+    assert.equal(checkCalls.length, expected ? 1 : 0);
+  }
+});
+
+test("no agreed command: the build finishes without checks", async () => {
+  const { runner, checkCalls, statusIs } = setup(async function* () {
+    yield result(0.01);
+  }, "build", { checkCommand: "" });
+  const done = statusIs("done");
+  runner.enqueue("t-1", "build", true);
+  await done;
+  assert.equal(checkCalls.length, 0);
+});
+
+test("failing checks go back to the agent, which fixes them in the same session", async () => {
+  const { store, runner, calls, prompts, checkCalls, statusIs } = setup(async function* () {
+    yield result(0.01);
+  }, "build", { checkCommand: "npm test", checks: [FAIL, FAIL, PASS] });
+  const done = statusIs("done");
+  runner.enqueue("t-1", "build", true);
+  await done;
+
+  assert.equal(checkCalls.length, 3);
+  assert.equal(calls.length, 3, "the build, then two fix runs");
+  assert.equal(calls[1].resume, "s-1");
+  assert.match(prompts[1], /exit code 1/);
+  assert.match(prompts[1], /expected 5, got -1/, "the agent sees the failure output");
+  const checks = store.listItems("t-1").filter((i) => i.kind === "check");
+  assert.deepEqual(checks.map((c) => [c.meta.passed, c.meta.fixRound]), [[false, 0], [false, 1], [true, 2]]);
+});
+
+test("after maxFixRounds failed fixes the ticket waits for you; a message starts a fresh round", async () => {
+  const { runner, calls, checkCalls, statusIs, store } = setup(async function* () {
+    yield result(0.01);
+  }, "build", { checkCommand: "npm test", checks: [FAIL], maxFixRounds: 2 });
+  let waiting = statusIs("checks_failed");
+  runner.enqueue("t-1", "build", true);
+  await waiting;
+  assert.equal(checkCalls.length, 3, "the first check, then one after each of 2 fixes");
+  assert.equal(calls.length, 3);
+
+  waiting = statusIs("checks_failed");
+  runner.enqueue("t-1", "The fixture path is wrong, look at test/setup.ts", true); // what a follow-up message does
+  await waiting;
+  assert.equal(checkCalls.length, 6, "your message gets its own maxFixRounds");
+
+  assert.ok(runner.cancel("t-1"), "cancel from checks_failed");
+  assert.equal(store.getTicket("t-1")!.status, "cancelled");
+});
+
+test("a timed-out check counts as failed", async () => {
+  const { runner, prompts, statusIs } = setup(async function* () {
+    yield result(0.01);
+  }, "build", { checkCommand: "npm test", checks: [{ ...FAIL, exitCode: null, timedOut: true }], maxFixRounds: 1 });
+  const waiting = statusIs("checks_failed");
+  runner.enqueue("t-1", "build", true);
+  await waiting;
+  assert.match(prompts[1], /timed out/);
+});
+
+test("cancelling while checks run stops them and cancels the ticket", async () => {
+  let started!: () => void;
+  const running = new Promise<void>((r) => (started = r));
+  const slowCheck: RunCheck = (_c, _w, signal) =>
+    new Promise((resolve) => {
+      started();
+      signal.addEventListener("abort", () => resolve({ ...FAIL, exitCode: null }));
+    });
+  const { store, runner, statusIs } = setup(async function* () {
+    yield result(0.01);
+  }, "build", { checkCommand: "npm test", runCheck: slowCheck });
+  const cancelled = statusIs("cancelled");
+  runner.enqueue("t-1", "build", true);
+  await running;
+  assert.equal(store.getTicket("t-1")!.status, "checking");
+  assert.ok(runner.cancel("t-1"));
+  await cancelled;
+  assert.ok(!store.listItems("t-1").some((i) => i.kind === "check"), "a killed check is not a result");
 });

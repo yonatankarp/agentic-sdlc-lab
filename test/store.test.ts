@@ -21,7 +21,8 @@ test("a step-01 database is migrated in place: old tickets become build phase", 
   const store = openStore(file);
   assert.equal(store.getTicket("old")!.phase, "build");
   assert.equal(store.getTicket("old")!.costUsd, 0.5, "existing data is kept");
+  assert.equal(store.getTicket("old")!.checkCommand, null, "no checks were ever agreed for it");
   openStore(file); // opening again runs nothing twice
   const v = new DatabaseSync(file).prepare("PRAGMA user_version").get() as { user_version: number };
-  assert.equal(v.user_version, 2);
+  assert.equal(v.user_version, 3);
 });

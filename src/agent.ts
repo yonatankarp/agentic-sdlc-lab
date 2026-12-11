@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { EventEmitter } from "node:events";
 import type { Options, PermissionResult, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { RunCheck } from "./checks.ts";
 import { decide } from "./permissions.ts";
-import { buildPrompt, PHASE_TOOLS, revisePrompt } from "./phases.ts";
-import type { Item, ItemKind, Status, Store } from "./store.ts";
+import { buildPrompt, fixPrompt, PHASE_TOOLS, PLAN_SCHEMA, revisePrompt, type PlanOutput } from "./phases.ts";
+import type { Item, ItemKind, Status, Store, Ticket } from "./store.ts";
 
 /** Same shape as the SDK's query(), so tests can pass a fake. */
 export type QueryFn = (args: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>;
@@ -21,12 +22,16 @@ export interface RunnerDeps {
   query: QueryFn;
   maxTurns: number;
   maxBudgetUsd: number;
+  runCheck: RunCheck;
+  /** After this many rounds of "checks failed, agent fixes", the ticket stops and waits for you. */
+  maxFixRounds: number;
 }
 
 interface Job {
   ticketId: string;
   prompt: string;
   resume: boolean;
+  fixRound: number; // 0 for runs you started; n for the agent's nth attempt to fix failing checks
 }
 
 interface Pending {
@@ -44,7 +49,7 @@ export type Runner = ReturnType<typeof createRunner>;
  * Runs one ticket at a time (shortcut: serial queue, a later step adds a concurrency limit).
  * Emits "ticket" (Ticket), "item" (Item) and "delta" ({ticketId, kind, text}) on `events`.
  */
-export function createRunner({ store, events, query, maxTurns, maxBudgetUsd }: RunnerDeps) {
+export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, runCheck, maxFixRounds }: RunnerDeps) {
   const queue: Job[] = [];
   const pending = new Map<string, Pending>();
   let active: { ticketId: string; abort: AbortController } | null = null;
@@ -58,8 +63,8 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd }: R
     return item;
   }
 
-  function enqueue(ticketId: string, prompt: string, resume: boolean): void {
-    queue.push({ ticketId, prompt, resume });
+  function enqueue(ticketId: string, prompt: string, resume: boolean, fixRound = 0): void {
+    queue.push({ ticketId, prompt, resume, fixRound });
     setStatus(ticketId, "queued");
     pump();
   }
@@ -75,6 +80,7 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd }: R
     setStatus(ticket.id, "running");
     let sessionId = ticket.sessionId;
     let gotResult = false;
+    let builtOk = false;
     let failure: string | null = null;
 
     try {
@@ -92,6 +98,8 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd }: R
           // connectors (mail, drive...): more tools to approve by mistake, and ~60k extra tokens of context.
           strictMcpConfig: true,
           mcpServers: {},
+          // Planning ends in structured output: the plan and the command that will prove the work.
+          outputFormat: ticket.phase === "plan" ? { type: "json_schema", schema: PLAN_SCHEMA } : undefined,
           canUseTool: (tool, input, { signal }) =>
             decide(tool, input, ticket.worktree) === "allow"
               ? Promise.resolve({ behavior: "allow" })
@@ -117,16 +125,21 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd }: R
           // total_cost_usd already includes earlier turns of a resumed session, so assign rather than add.
           store.updateTicket(ticket.id, { costUsd: msg.total_cost_usd });
           if (planReady) {
-            // The final message is the plan. The run ends here; approving starts a new run that resumes this session.
-            const text = msg.result.trim() || "(The agent returned no plan text.)";
-            addItem(ticket.id, { kind: "plan", text, meta: { state: "pending", costUsd: msg.total_cost_usd, turns: msg.num_turns } });
+            // The run ends at the plan; approving starts a new run that resumes this session.
+            const out = (msg.structured_output ?? {}) as Partial<PlanOutput>;
+            const text = (typeof out.plan === "string" ? out.plan : msg.result).trim() || "(The agent returned no plan text.)";
+            const checkCommand = typeof out.checkCommand === "string" ? out.checkCommand.trim() : "";
+            addItem(ticket.id, { kind: "plan", text, meta: { state: "pending", checkCommand, costUsd: msg.total_cost_usd, turns: msg.num_turns } });
             setStatus(ticket.id, "plan_review");
+          } else if (msg.subtype === "success") {
+            builtOk = true; // checks run after the stream ends
           } else {
-            setStatus(ticket.id, msg.subtype === "success" ? "done" : "failed");
+            setStatus(ticket.id, "failed");
           }
         }
       }
       if (!gotResult) failure = "Agent stopped without a result.";
+      if (builtOk) await verify(store.getTicket(ticket.id)!, job.fixRound, abort.signal);
     } catch (err) {
       // After an error result the SDK also throws; the result item already says what went wrong.
       if (!gotResult) failure = err instanceof Error ? err.message : String(err);
@@ -143,6 +156,24 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd }: R
       }
       pump();
     }
+  }
+
+  /**
+   * Runs the agreed checks after a successful build run. Pass: done. Fail: the agent gets the output
+   * and another run to fix it, until maxFixRounds; then the ticket waits for you.
+   */
+  async function verify(ticket: Ticket, fixRound: number, signal: AbortSignal): Promise<void> {
+    const command = ticket.checkCommand;
+    if (!command) return void setStatus(ticket.id, "done");
+    setStatus(ticket.id, "checking");
+    const r = await runCheck(command, ticket.worktree, signal);
+    if (signal.aborted) return void setStatus(ticket.id, "cancelled");
+    const passed = r.exitCode === 0 && !r.timedOut;
+    const meta = { command, passed, exitCode: r.exitCode, timedOut: r.timedOut, durationMs: r.durationMs, fixRound };
+    addItem(ticket.id, { kind: "check", text: r.output.slice(-16_000), meta });
+    if (passed) setStatus(ticket.id, "done");
+    else if (fixRound >= maxFixRounds) setStatus(ticket.id, "checks_failed");
+    else enqueue(ticket.id, fixPrompt(command, r), true, fixRound + 1);
   }
 
   /** Parks the agent until the human answers via answer(); the abort signal (cancel) settles it too. */
@@ -186,15 +217,20 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd }: R
     return true;
   }
 
-  /** The human's verdict on a plan: approve (optionally with a note) or send it back with feedback. */
-  function reviewPlan(ticketId: string, approve: boolean, feedback: string): boolean {
+  /**
+   * The human's verdict on a plan: approve (optionally with a note, and the check command as they edited it)
+   * or send it back with feedback. No checkCommand (an old tab, curl): the one the plan proposed; "" turns checks off.
+   */
+  function reviewPlan(ticketId: string, approve: boolean, feedback: string, edited?: string): boolean {
     const ticket = store.getTicket(ticketId);
     if (ticket?.status !== "plan_review") return false;
-    setPlanState(ticketId, approve ? "approved" : "changes_requested", feedback);
+    const proposed = store.listItems(ticketId).findLast((i) => i.kind === "plan")?.meta.checkCommand;
+    const checkCommand = edited ?? (typeof proposed === "string" ? proposed : "");
+    setPlanState(ticketId, approve ? "approved" : "changes_requested", feedback, approve ? { checkCommand } : {});
     if (approve) {
-      store.updateTicket(ticketId, { phase: "build" });
+      store.updateTicket(ticketId, { phase: "build", checkCommand });
       addItem(ticketId, { kind: "user", text: feedback ? `Approved the plan.\n\n${feedback}` : "Approved the plan.", meta: {} });
-      enqueue(ticketId, buildPrompt(feedback), true);
+      enqueue(ticketId, buildPrompt(feedback, checkCommand), true);
     } else {
       addItem(ticketId, { kind: "user", text: feedback, meta: {} });
       enqueue(ticketId, revisePrompt(feedback), true);
@@ -202,14 +238,16 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd }: R
     return true;
   }
 
-  function setPlanState(ticketId: string, state: string, feedback = ""): void {
+  function setPlanState(ticketId: string, state: string, feedback = "", extra: Record<string, unknown> = {}): void {
     const plan = store.listItems(ticketId).findLast((i) => i.kind === "plan");
-    if (plan) addItem(ticketId, { ...plan, meta: { ...plan.meta, state, feedback } }, plan.id);
+    if (plan) addItem(ticketId, { ...plan, meta: { ...plan.meta, ...extra, state, feedback } }, plan.id);
   }
 
   function cancel(ticketId: string): boolean {
-    if (store.getTicket(ticketId)?.status === "plan_review") {
-      setPlanState(ticketId, "cancelled");
+    const status = store.getTicket(ticketId)?.status;
+    // Resting states: nothing runs, so there's nothing to abort.
+    if (status === "plan_review" || status === "checks_failed") {
+      if (status === "plan_review") setPlanState(ticketId, "cancelled");
       setStatus(ticketId, "cancelled");
       return true;
     }
@@ -234,8 +272,8 @@ export function toItems(msg: SDKMessage): NewItem[] {
     for (const block of msg.message.content as any[]) {
       if (block.type === "text" && block.text) out.push({ kind: "assistant", text: block.text, meta: {} });
       else if (block.type === "thinking" && block.thinking) out.push({ kind: "thinking", text: block.thinking, meta: {} });
-      // AskUserQuestion shows up as a request item instead.
-      else if (block.type === "tool_use" && block.name !== "AskUserQuestion")
+      // AskUserQuestion shows up as a request item instead, StructuredOutput as the plan.
+      else if (block.type === "tool_use" && block.name !== "AskUserQuestion" && block.name !== "StructuredOutput")
         out.push({ kind: "tool", text: describe(block.name, block.input), meta: { tool: block.name, input: block.input } });
     }
     return out;
