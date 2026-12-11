@@ -8,6 +8,7 @@ import {
   buildPrompt, fixPrompt, PHASE_TOOLS, PLAN_SCHEMA, planFromSpecPrompt, renderReview, REVIEW_SCHEMA, reviewFixPrompt,
   reviewPrompt, revisePrompt, SPEC_SCHEMA, type Handoff, type PlanOutput, type ReviewOutput, type SpecOutput,
 } from "./phases.ts";
+import { STATUSES } from "./statuses.ts";
 import type { Item, ItemKind, Phase, Status, Store, Ticket } from "./store.ts";
 
 /** Same shape as the SDK's query(), so tests can pass a fake. */
@@ -67,7 +68,6 @@ export type Runner = ReturnType<typeof createRunner>;
  * Runs one ticket at a time (shortcut: serial queue, a later step adds a concurrency limit).
  * Emits "ticket" (Ticket), "item" (Item) and "delta" ({ticketId, kind, text}) on `events`.
  */
-const RECORDED = ["done", "failed", "cancelled", "checks_failed", "review_failed"];
 const OUTPUT_SCHEMA: Partial<Record<Phase | "review", Record<string, unknown>>> = { spec: SPEC_SCHEMA, plan: PLAN_SCHEMA, review: REVIEW_SCHEMA };
 
 export function createRunner(deps: RunnerDeps) {
@@ -238,7 +238,7 @@ export function createRunner(deps: RunnerDeps) {
         setStatus(ticket.id, "failed");
       }
       const status = store.getTicket(ticket.id)!.status;
-      if (RECORDED.includes(status)) record(ticket.id, status.replace("_", " "));
+      if (STATUSES[status].recorded) record(ticket.id, status.replace("_", " "));
       if (status === "done") deps.onDone?.(ticket.id); // after the audit commit, before the next job: see ship.ts
       pump();
     }
@@ -381,7 +381,7 @@ export function createRunner(deps: RunnerDeps) {
   function cancel(ticketId: string): boolean {
     const status = store.getTicket(ticketId)?.status;
     // Resting states: nothing runs, so there's nothing to abort.
-    if (status === "spec_review" || status === "plan_review" || status === "checks_failed" || status === "review_failed" || status === "ship_failed") {
+    if (status && STATUSES[status].resting) {
       if (status === "spec_review" || status === "plan_review") setDocState(ticketId, status === "spec_review" ? "spec" : "plan", "cancelled");
       setStatus(ticketId, "cancelled");
       record(ticketId, "cancelled");

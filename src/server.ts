@@ -14,15 +14,13 @@ import { planPrompt, specPrompt } from "./phases.ts";
 import { hasApiToken, isAllowedRequest, loadOrCreateTokenHash } from "./guard.ts";
 import { EFFORTS, modelSettings, ticketModels, TIERS } from "./models.ts";
 import { openStore, type Ticket } from "./store.ts";
+import { COLUMNS, STATUSES } from "./statuses.ts";
 import { TEST_PATTERNS } from "./permissions.ts";
 import { baseRef, cloneGitHub, fetchClone, listRepos, repoRoots, resolveRepo, type RepoSettings } from "./repos.ts";
 import { assertGitRepo, createWorktree, reviewDiff } from "./worktree.ts";
 import { branchOf, createShipper, gh, githubOrigin } from "./ship.ts";
 
 const PORT = Number(process.env.PORT ?? 3457);
-// Statuses that accept a follow-up message (checks_failed: "here's a hint, try again").
-// pr_open: a follow-up's commits go to the same PR. merged and pr_closed have no worktree any more.
-const FINISHED = ["done", "failed", "interrupted", "cancelled", "checks_failed", "review_failed", "ship_failed", "pr_open"];
 
 // TARGET_REPO is optional: it's added to the repos you can pick, and the form starts on it.
 let targetRepo: string | null = null;
@@ -165,6 +163,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
     return;
   }
   if (req.method === "GET" && p === "/api/events") return streamEvents(req, res);
+  if (req.method === "GET" && p === "/api/statuses") return send(res, 200, { columns: COLUMNS, statuses: STATUSES });
   if (req.method === "GET" && p === "/api/models") return send(res, 200, { tiers: TIERS, efforts: EFFORTS, defaults: models.defaults });
   if (req.method === "GET" && p === "/api/repos") return send(res, 200, { repos: listRepos(repos), selected: targetRepo, roots: repos.roots });
   if (req.method === "POST" && p === "/api/repos") {
@@ -240,7 +239,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
   }
   if (req.method === "POST" && (match = m(/^\/api\/tickets\/([\w-]+)\/messages$/))) {
     const ticket = ticketOr404(match[1]);
-    if (!FINISHED.includes(ticket.status)) throw new HttpError(409, "The ticket is still running");
+    if (!STATUSES[ticket.status].followUp) throw new HttpError(409, "The ticket is still running");
     const prompt = text((await readJson(req)).prompt, "prompt", 20_000);
     runner.addItem(ticket.id, { kind: "user", text: prompt, meta: {} });
     runner.enqueue(ticket.id, prompt, true);
