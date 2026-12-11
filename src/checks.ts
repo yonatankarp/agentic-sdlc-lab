@@ -76,6 +76,14 @@ export async function startSandbox(allowedDomains: string[]): Promise<void> {
     undefined,
     true, // watch macOS's sandbox log, so denials can be named in the output
   ).then(async () => (await SandboxManager.checkDependenciesAsync()).errors, (e: Error) => [e.message]);
+  if (!errors.length) {
+    // The check above can pass while every command still fails (seen on Ubuntu 26.04: the namespace setup
+    // dies). Run one trivial command now, so the server refuses to start instead of failing every ticket.
+    const env: Record<string, string> = {};
+    for (const k of ENV_KEEP) if (process.env[k] !== undefined) env[k] = process.env[k]!;
+    const r = await runSandboxed({}, "exit 0", os.tmpdir(), env, 30_000, new AbortController().signal);
+    if (r.exitCode !== 0) errors.push(`a trial command failed (exit ${r.exitCode}): ${r.output.trim().slice(0, 500)}`);
+  }
   if (errors.length) {
     await SandboxManager.reset();
     throw new Error(`The check sandbox can't start:\n- ${errors.join("\n- ")}\n${INSTALL_HINT}`);
@@ -85,8 +93,9 @@ export async function startSandbox(allowedDomains: string[]): Promise<void> {
 
 const INSTALL_HINT =
   ({
-    linux: "On Debian/Ubuntu: sudo apt-get install bubblewrap socat ripgrep (Ubuntu 24.04+ also: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0)",
-    win32: "On Windows, once per machine (one admin prompt): npx @anthropic-ai/sandbox-runtime windows-install",
+    linux: "On Debian/Ubuntu: sudo apt-get install bubblewrap socat ripgrep (Ubuntu 24.04 also: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; 26.04 failed in our CI even with it)",
+    // Without the profile grant: our policy denies your home anyway, and the grant would make it readable.
+    win32: "On Windows, once per machine (one admin prompt): npx @anthropic-ai/sandbox-runtime windows-install --skip-profile-grant",
   } as Record<string, string>)[process.platform] ?? "";
 
 /** The top folder in your home of each PATH entry (and JAVA_HOME): ~/.sdkman/candidates/java/current/bin → ~/.sdkman. */

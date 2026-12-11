@@ -46,10 +46,10 @@ If the agent ran the tests itself, through Bash, you'd approve every run and rel
 | OS | Mechanism | Needs |
 |---|---|---|
 | macOS | Seatbelt (`sandbox-exec`) | nothing |
-| Linux | bubblewrap, plus its own network namespace | `bubblewrap`, `socat`, `ripgrep`; on Ubuntu 24.04+ `sysctl kernel.apparmor_restrict_unprivileged_userns=0` |
-| Windows (alpha) | a dedicated local account, a firewall egress fence, a write-restricted token | `npx @anthropic-ai/sandbox-runtime windows-install`, once, as admin |
+| Linux | bubblewrap, plus its own network namespace | `bubblewrap`, `socat`, `ripgrep`; on Ubuntu 24.04 `sysctl kernel.apparmor_restrict_unprivileged_userns=0`. Ubuntu 26.04 failed in CI even with it (bubblewrap's nested namespace got no capabilities); not yet diagnosed |
+| Windows (alpha) | a dedicated local account, a firewall egress fence, a write-restricted token | `npx @anthropic-ai/sandbox-runtime windows-install --skip-profile-grant`, once, as admin. Without the flag the install makes your whole profile readable to sandboxed commands; our policy denies your home, so we skip it |
 
-**It fails closed.** If the OS isn't supported or a dependency is missing, the server refuses to start and prints the install line. Checks never run unsandboxed.
+**It fails closed.** If the OS isn't supported, a dependency is missing, or a trial `exit 0` fails inside the sandbox, the server refuses to start and prints the install line. Checks never run unsandboxed. The trial run exists because CI on Ubuntu 26.04 passed the runtime's dependency check and then failed every command: without it the server would start, and every ticket would spend its paid fix rounds on a sandbox setup error.
 
 The policy:
 
