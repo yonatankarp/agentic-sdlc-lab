@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { EventEmitter } from "node:events";
 import type { Options, PermissionResult, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { RunCheck } from "./checks.ts";
+import { modelFor } from "./models.ts";
 import { decide } from "./permissions.ts";
 import {
   buildPrompt, fixPrompt, PHASE_TOOLS, PLAN_SCHEMA, planFromSpecPrompt, revisePrompt, SPEC_SCHEMA,
@@ -96,6 +97,12 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
     active = { ticketId: ticket.id, abort };
     setStatus(ticket.id, "running");
     let sessionId = ticket.sessionId;
+    const fresh = !(job.resume && ticket.sessionId);
+    // The SDK reports cost per session. A new session starts from what the ticket has spent so far.
+    const priorCost = fresh ? ticket.costUsd : ticket.priorCostUsd;
+    if (fresh) store.updateTicket(ticket.id, { priorCostUsd: priorCost });
+    const { model, effort } = modelFor(ticket.models, ticket.phase, job.fixRound, maxFixRounds);
+    const ran = { model, effort }; // on every result and document card: which model did this
     let gotResult = false;
     let builtOk = false;
     let failure: string | null = null;
@@ -105,8 +112,9 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
         prompt: job.prompt,
         options: {
           cwd: ticket.worktree,
-          model: ticket.model,
-          resume: job.resume && ticket.sessionId ? ticket.sessionId : undefined,
+          model,
+          effort,
+          resume: fresh ? undefined : ticket.sessionId!,
           tools: PHASE_TOOLS[ticket.phase],
           permissionMode: "default",
           // No user/project settings: their allow-rules would be checked before canUseTool and skip our gate.
@@ -137,23 +145,26 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
         if (delta) events.emit("delta", { ticketId: ticket.id, ...delta });
         // A spec or plan run that succeeds ends in a document for review, not in "Completed."
         const docReady = msg.type === "result" && msg.subtype === "success" && ticket.phase !== "build";
-        for (const item of toItems(msg)) if (!(docReady && item.kind === "result")) addItem(ticket.id, item);
+        for (const item of toItems(msg)) {
+          if (docReady && item.kind === "result") continue;
+          addItem(ticket.id, item.kind === "result" || item.kind === "error" ? { ...item, meta: { ...item.meta, ...ran } } : item);
+        }
         if (msg.type === "result") {
           gotResult = true;
           // total_cost_usd already includes earlier turns of a resumed session, so assign rather than add.
-          store.updateTicket(ticket.id, { costUsd: msg.total_cost_usd });
+          store.updateTicket(ticket.id, { costUsd: priorCost + msg.total_cost_usd });
           if (docReady && ticket.phase === "spec") {
             // The run ends at the spec; approving starts a new run in the same session, which plans.
             const out = (msg.structured_output ?? {}) as Partial<SpecOutput>;
             const text = (typeof out.spec === "string" ? out.spec : msg.result).trim() || "(The agent returned no spec text.)";
-            addItem(ticket.id, { kind: "spec", text, meta: { state: "pending", costUsd: msg.total_cost_usd, turns: msg.num_turns } });
+            addItem(ticket.id, { kind: "spec", text, meta: { state: "pending", costUsd: msg.total_cost_usd, turns: msg.num_turns, ...ran } });
             setStatus(ticket.id, "spec_review");
           } else if (docReady) {
-            // The run ends at the plan; approving starts a new run that resumes this session.
+            // The run ends at the plan; approving starts the build in a new session, from the documents.
             const out = (msg.structured_output ?? {}) as Partial<PlanOutput>;
             const text = (typeof out.plan === "string" ? out.plan : msg.result).trim() || "(The agent returned no plan text.)";
             const checkCommand = typeof out.checkCommand === "string" ? out.checkCommand.trim() : "";
-            addItem(ticket.id, { kind: "plan", text, meta: { state: "pending", checkCommand, costUsd: msg.total_cost_usd, turns: msg.num_turns } });
+            addItem(ticket.id, { kind: "plan", text, meta: { state: "pending", checkCommand, costUsd: msg.total_cost_usd, turns: msg.num_turns, ...ran } });
             setStatus(ticket.id, "plan_review");
           } else if (msg.subtype === "success") {
             builtOk = true; // checks run after the stream ends
@@ -245,7 +256,8 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
 
   /**
    * Your verdict on the spec or the plan: approve (optionally with a note) or send it back with feedback.
-   * Spec approved → the same session plans. Plan approved → it builds, with the check command as you
+   * Spec approved → the same session plans. Plan approved → a new session builds from the spec and plan
+   * alone (maybe on a cheaper model: what the plan didn't write down is lost), with the check command as you
    * edited it; none sent (an old tab, curl) means the one the plan proposed, and "" turns checks off.
    */
   function review(kind: "spec" | "plan", ticketId: string, approve: boolean, feedback: string, edited?: string): boolean {
@@ -270,7 +282,10 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
       store.updateTicket(ticketId, { phase: "build", checkCommand });
       addItem(ticketId, { kind: "user", text: approved, meta: {} });
       record(ticketId, "plan approved");
-      enqueue(ticketId, buildPrompt(feedback, checkCommand), true);
+      const items = store.listItems(ticketId);
+      const doc = (kind: string) => items.findLast((i) => i.kind === kind)?.text;
+      const handoff = { spec: doc("spec"), request: store.getTicket(ticketId)!.prompt, plan: doc("plan") ?? "" };
+      enqueue(ticketId, buildPrompt(feedback, checkCommand, handoff), false);
     }
     return true;
   }

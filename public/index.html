@@ -15,8 +15,10 @@
     header { display: flex; align-items: baseline; gap: 12px; }
     h1 { font-size: 18px; margin: 0; }
     #repo { color: var(--muted); font-size: 12px; }
-    form#new { display: grid; grid-template-columns: 1fr 160px 110px auto; gap: 8px; }
-    form#new > #pick, form#new > #fields, form#new > #form-errors { grid-column: 1 / -1; }
+    form#new { display: grid; grid-template-columns: 1fr 110px auto; gap: 8px; }
+    form#new > #pick, form#new > #fields, form#new > #form-errors, form#new > #models { grid-column: 1 / -1; }
+    #models summary { cursor: pointer; color: var(--muted); }
+    #model-rows { display: grid; grid-template-columns: max-content 140px 140px; gap: 6px 8px; align-items: center; margin-top: 6px; }
     #pick { display: flex; flex-wrap: wrap; gap: 6px; }
     #pick button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
     #fields { display: flex; flex-direction: column; gap: 10px; max-height: 45vh; overflow-y: auto; }
@@ -72,13 +74,9 @@
     <header><h1>Agentic SDLC Lab</h1><span id="repo"></span></header>
     <form id="new" aria-label="New ticket">
       <input name="title" placeholder="Title (optional)" aria-label="Title">
-      <select name="model" aria-label="Model">
-        <option value="sonnet">sonnet</option>
-        <option value="haiku">haiku</option>
-        <option value="opus">opus</option>
-      </select>
       <label title="Agree on the requirements (what and why) before the implementation plan (how). Untick for small fixes."><input type="checkbox" name="specFirst" checked> Spec first</label>
       <button class="primary" type="submit">Create ticket</button>
+      <details id="models"><summary>Models</summary><div id="model-rows"></div></details>
       <div id="pick" role="group" aria-label="Kind of ticket"></div>
       <div id="fields"></div>
       <div id="form-errors" class="needs" hidden></div>

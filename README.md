@@ -19,6 +19,7 @@ The lessons in [`docs/lessons/`](docs/lessons/) walk through the code line by li
 | [03b](docs/steps/03b-artifacts.md) | Audit | Each ticket's intent, plan, checks and approvals are committed to its branch, written by the server | ✅ |
 | [03c](docs/steps/03c-spec.md) | Spec | Before the plan (how), the agent drafts the requirements (what and why) with you; you approve them, then it plans against their acceptance criteria | ✅ |
 | [03d](docs/steps/03d-intent-template.md) | Intent | New tickets start from a form, like a GitHub issue: Feature (the playbook's intent sections) or Bug, in GitHub's issue-form YAML; a repo can commit its own | ✅ |
+| [03e](docs/steps/03e-phase-models.md) | Hand-off | A model and effort per phase: a strong one decides (spec, plan), a cheaper one builds in a new session from the approved documents alone; the last fix round escalates | ✅ |
 | 04 | Review | A separate reviewer agent with fresh context checks the diff against `plan.md`, writes `review.md`; findings go back to Implement. Fix rounds may not edit tests without asking | |
 | 05 | Ship | Diff view, PR via `gh`, worktree cleanup; agents in CI | |
 | 06 | Observe | Cost/time/retries per ticket, a small eval set to compare models and prompts | |
@@ -47,7 +48,8 @@ TARGET_REPO=/path/to/some/git/repo npm start
 | `MAX_BUDGET_USD` | `1` | Per run; the SDK stops the agent past this |
 | `VERIFY_ALLOWED_DOMAINS` | (none) | Comma-separated hosts checks may reach (e.g. `registry.npmjs.org,repo.maven.apache.org`); none means no network. See the step 03 doc for Gradle's list |
 | `CHECK_TIMEOUT_MIN` | `15` | Per check run |
-| `MAX_FIX_ROUNDS` | `3` | Fix runs after failing checks, before the ticket waits for you |
+| `MAX_FIX_ROUNDS` | `3` | Fix runs after failing checks, before the ticket waits for you; the last one runs on the plan's model |
+| `MODEL_SPEC`, `MODEL_PLAN`, `MODEL_BUILD` | `opus:high`, `opus:high`, `sonnet:medium` | Default `model:effort` per phase (models: haiku, sonnet, opus; effort: low, medium, high, xhigh, max). A ticket can override them in the form |
 
 ```bash
 npm test       # unit tests (fake agent, no tokens spent)
@@ -59,7 +61,8 @@ npm run check  # type-check
 ```
 src/server.ts       HTTP API + SSE, wiring
 src/agent.ts        runs a ticket through the SDK, permission requests, plan review, message → item mapping
-src/phases.ts       the process: plan (read-only) → approval → build, tools and prompts per phase
+src/phases.ts       the process: spec → plan (read-only) → approval → build, tools and prompts per phase
+src/models.ts       the model and effort per phase: defaults, a ticket's overrides, escalation
 src/permissions.ts  what runs without asking
 src/checks.ts       runs the agreed checks in the sandbox (macOS, Linux, Windows)
 src/artifacts.ts    the audit trail committed to each ticket branch (docs/agentic/)
