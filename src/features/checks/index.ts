@@ -1,7 +1,7 @@
 import type { FeatureFactory, StepContext } from "../../core/feature.ts";
 import { status } from "../../core/statuses.ts";
 import type { Item, Ticket } from "../../core/store.ts";
-import { fenced, when } from "../artifacts/artifacts.ts";
+import { fenced, when } from "../../core/markdown.ts";
 import { fixPrompt } from "./prompts.ts";
 import type { RunCheck } from "./sandbox.ts";
 import { changesTest, TEST_PATTERNS } from "./tests.ts";
@@ -12,21 +12,21 @@ export interface CheckSettings {
   maxFixRounds: number;
   /** Files a fix run may change only with your approval (see tests.ts). */
   testPatterns?: RegExp[];
+  /** The phase whose model runs the last fix round (the one that wrote the plan): one try from a stronger reader. */
+  lastRoundModel?: string;
 }
 
 /**
  * Step 03: runs the agreed checks after a successful build run. Pass: on to the next step (the review). Fail: the
  * agent gets the output and another run to fix it, until maxFixRounds; then the ticket waits for you. The command
- * is the ticket's check_command column, set when the plan is approved (setCommand). null: none agreed.
+ * is the ticket's `checkCommand` field (the plan's, as you approved it). None: nothing to run.
  */
-export const checks = ({ runCheck, maxFixRounds, testPatterns = TEST_PATTERNS }: CheckSettings): FeatureFactory => (core) => {
-  const { store, addItem, setStatus, enqueue } = core;
-  const commandOf = (ticketId: string): string | null =>
-    (store.db.prepare("SELECT check_command FROM tickets WHERE id = ?").get(ticketId) as { check_command: string | null } | undefined)?.check_command ?? null;
+export const checks = ({ runCheck, maxFixRounds, testPatterns = TEST_PATTERNS, lastRoundModel }: CheckSettings): FeatureFactory => (core) => {
+  const { addItem, setStatus, enqueue } = core;
 
   async function verify({ ticket, job, signal, next }: StepContext): Promise<void> {
-    const command = commandOf(ticket.id);
-    if (!command) return next();
+    const command = core.view(ticket).checkCommand; // agreed with the plan (gates); none: nothing to run
+    if (typeof command !== "string" || !command) return next();
     const fixRound = job.counters.fixRound ?? 0;
     setStatus(ticket.id, "checking");
     const r = await runCheck(command, ticket.worktree, ticket.repo, signal);
@@ -37,9 +37,8 @@ export const checks = ({ runCheck, maxFixRounds, testPatterns = TEST_PATTERNS }:
     if (passed) return next();
     if (fixRound >= maxFixRounds) return void setStatus(ticket.id, "checks_failed");
     const round = fixRound + 1;
-    // The last round gets the model that wrote the plan: one try from the stronger reader.
     enqueue(ticket.id, fixPrompt(command, r), {
-      resume: true, fix: true, label: `fix after checks, round ${round}`, counters: { ...job.counters, fixRound: round }, ...(round === maxFixRounds && { modelOf: "plan" }),
+      resume: true, fix: true, label: `fix after checks, round ${round}`, counters: { ...job.counters, fixRound: round }, ...(round === maxFixRounds && lastRoundModel && { modelOf: lastRoundModel }),
     });
   }
 
@@ -49,16 +48,11 @@ export const checks = ({ runCheck, maxFixRounds, testPatterns = TEST_PATTERNS }:
       checking: status("Running", "Running checks", "active", { cancellable: true, afterRestart: "interrupted" }),
       checks_failed: status("Needs you", "Checks failed", "danger", { cancellable: true, resting: true, followUp: true, recorded: true }),
     },
-    fields: (t) => ({ checkCommand: commandOf(t.id) }),
     afterBuild: verify,
     // A fix can't make a check pass by weakening it: changing a test asks you.
     decide: ({ tool, input, ticket, job }) =>
       job.fix && changesTest(tool, input, ticket.worktree, testPatterns) ? { ask: "A fix run wants to change a test", how: "asked you (test change)" } : undefined,
     artifacts: (t, items) => ({ "verification.md": renderVerification(t, items) }),
-    api: {
-      /** The plan's check command as you approved it: "" turns checks off. */
-      setCommand: (ticketId: string, command: string) => store.db.prepare("UPDATE tickets SET check_command = ? WHERE id = ?").run(command, ticketId),
-    },
   };
 };
 

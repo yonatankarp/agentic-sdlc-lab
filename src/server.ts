@@ -12,6 +12,7 @@ import { eventStream } from "./core/web/events.ts";
 import { requests } from "./core/web/requests.ts";
 import { settings } from "./core/web/settings.ts";
 import { staticFiles } from "./core/web/static.ts";
+import { ARTIFACTS_ROOT } from "./features/artifacts/artifacts.ts";
 import { artifacts } from "./features/artifacts/index.ts";
 import { checks } from "./features/checks/index.ts";
 import { createCheckRunner } from "./features/checks/sandbox.ts";
@@ -24,8 +25,8 @@ import { gh } from "./features/ship/ship.ts";
 import { tickets } from "./features/tickets/index.ts";
 import { repoPicker } from "./features/tickets/repo-routes.ts";
 import { baseRef, listRepos, repoRoots, type RepoSettings } from "./features/tickets/repos.ts";
-import { hasApiToken, isAllowedRequest, loadOrCreateTokenHash } from "./guard.ts";
-import { assertGitRepo, reviewDiff } from "./worktree.ts";
+import { hasApiToken, isAllowedRequest, loadOrCreateTokenHash } from "./core/web/guard.ts";
+import { assertGitRepo, reviewDiff } from "./core/worktree.ts";
 
 /** The composition root: settings from the environment, the parts wired together, the features' routes, listen. */
 const PORT = Number(process.env.PORT ?? 3457);
@@ -59,7 +60,7 @@ store.fillRepos((worktree) => {
 });
 const events = new EventEmitter();
 /** A ticket's change since it started, without the audit trail: what the reviewer reads, ships and the diff view shows. */
-const changeOf = (t: Ticket) => reviewDiff(t.repo, t.worktree, baseRef(t.repo, repos));
+const changeOf = (t: Ticket) => reviewDiff(t.repo, t.worktree, baseRef(t.repo, repos), undefined, [ARTIFACTS_ROOT]);
 
 // The features, in order: hooks and the after-build steps run in this order (checks before review; the audit
 // commit before ship), and the first permission rule that answers wins.
@@ -80,6 +81,7 @@ const lab = createLab({
         timeoutMs: Number(process.env.CHECK_TIMEOUT_MIN ?? 15) * 60_000,
       }),
       maxFixRounds: Number(process.env.MAX_FIX_ROUNDS ?? 3),
+      lastRoundModel: "plan", // the last fix round runs on the model that wrote the plan
       testPatterns: process.env.TEST_PATTERNS ? process.env.TEST_PATTERNS.split(",").map((p) => new RegExp(p.trim())) : TEST_PATTERNS,
     }),
     review({ maxRounds: Number(process.env.MAX_REVIEW_ROUNDS ?? 2), diff: changeOf }),

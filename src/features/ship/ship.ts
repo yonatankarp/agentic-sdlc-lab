@@ -4,8 +4,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { Core } from "../../core/feature.ts";
 import type { Ticket } from "../../core/store.ts";
-import { artifactDir, labGit } from "../artifacts/artifacts.ts";
-import { parseGitHub } from "../tickets/repos.ts";
+import { labGit, parseGitHub } from "../../core/git.ts";
 
 /**
  * Step 05: a finished ticket leaves the lab. A repo whose origin is on GitHub gets a pull request, opened on its own
@@ -55,6 +54,8 @@ export function shipFields(core: Core, id: string): ShipFields {
 export function createShipper(deps: ShipDeps) {
   const { core } = deps;
   const { store, addItem } = core;
+  /** The audit trail's folder, when the artifacts feature is installed: the commit and the PR point at it. */
+  const trail = (t: Ticket): string | undefined => core.feature<{ dir: (t: Ticket) => string }>("artifacts")?.dir(t);
   const ticket = (id: string): ShipTicket | undefined => {
     const t = store.getTicket(id);
     return t && { ...t, ...shipFields(core, id) };
@@ -69,12 +70,14 @@ export function createShipper(deps: ShipDeps) {
     const git = labGit(t.worktree);
     git("add", "-A");
     if (!git("diff", "--cached", "--name-only").trim()) return;
-    git("commit", "--no-verify", "-m", `${t.title}\n\nWritten by agents in agentic-sdlc-lab (ticket ${t.id}). Spec, plan, checks and review: ${artifactDir(t)}/`);
+    const dir = trail(t);
+    git("commit", "--no-verify", "-m", `${t.title}\n\nWritten by agents in agentic-sdlc-lab (ticket ${t.id}).${dir ? ` Spec, plan, checks and review: ${dir}/` : ""}`);
   }
 
   function prBody(t: ShipTicket): string {
     const request = t.prompt.length > 4000 ? `${t.prompt.slice(0, 4000)}\n\n[cut]` : t.prompt;
-    return `${request}\n\n---\nOpened by agentic-sdlc-lab, ticket \`${t.id}\`. The spec, plan, checks and review are in \`${artifactDir(t)}/\` on this branch.`;
+    const dir = trail(t);
+    return `${request}\n\n---\nOpened by agentic-sdlc-lab, ticket \`${t.id}\`.${dir ? ` The spec, plan, checks and review are in \`${dir}/\` on this branch.` : ""}`;
   }
 
   /** Commit, push (never forced), open the PR the first time. Fails into ship_failed with git's or gh's message. */
@@ -152,7 +155,7 @@ export function createShipper(deps: ShipDeps) {
     /** The Ship button: a PR (or a retry) for GitHub repos, a local merge otherwise. Throws a message for the user. */
     async ship(id: string): Promise<void> {
       const t = ticket(id)!;
-      if (!core.statuses[t.status]?.shippable) throw new Error(`A ${t.status} ticket can't ship`);
+      if (core.statuses[t.status]?.shippable !== true) throw new Error(`A ${t.status} ticket can't ship`);
       if (!deps.diff(t).trim()) throw new Error("The ticket changed nothing: there's nothing to ship");
       if (!githubOrigin(t.repo)) return mergeLocally(t);
       setStatus(id, "shipping");

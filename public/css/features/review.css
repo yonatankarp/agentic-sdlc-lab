@@ -1,0 +1,4 @@
+/* The reviewer's findings: passed, or blocking ones sent back. */
+.item.review.pass { box-shadow: var(--shadow), inset 3px 0 0 var(--tone-success); }
+.item.review.fail { box-shadow: var(--shadow), inset 3px 0 0 var(--tone-danger); }
+.item.review strong { font-weight: 600; }

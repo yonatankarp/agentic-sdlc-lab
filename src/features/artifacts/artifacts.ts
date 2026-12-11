@@ -1,8 +1,9 @@
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { Item, Store, Ticket } from "../../core/store.ts";
-import { ticketName } from "../../worktree.ts";
+import { labGit } from "../../core/git.ts";
+import { when } from "../../core/markdown.ts";
+import { ticketName } from "../../core/worktree.ts";
 
 /** A feature's files of the trail, from the ticket and its items: name → Markdown, or null for none yet. */
 export type Section = (ticket: Ticket, items: Item[]) => Record<string, string | null>;
@@ -23,14 +24,7 @@ export function artifactDir(ticket: Ticket): string {
   return path.join(ARTIFACTS_ROOT, `${new Date(ticket.createdAt).toISOString().slice(0, 10)}-${ticketName(ticket.title, ticket.id)}`);
 }
 
-export const when = (ms: number) => new Date(ms).toISOString().replace("T", " ").slice(0, 19) + " UTC";
 
-/** A fence longer than any backtick run inside, so agent output can't close it early. */
-export function fenced(text: string): string {
-  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
-  const fence = "`".repeat(longest + 1);
-  return `${fence}\n${text.replace(/\n$/, "")}\n${fence}`;
-}
 
 export function renderIntent(t: Ticket): string {
   return `# Intent: ${t.title}
@@ -62,26 +56,6 @@ export function renderApprovals(t: Ticket, items: Item[]): string | null {
   return out.join("\n") + "\n";
 }
 
-// The server's own commits: hooks off (a worktree can set core.hooksPath to files the agent wrote, and
-// post-commit hooks run even with --no-verify), no fsmonitor, no signing prompt. Its own identity, not yours.
-export const GIT = [
-  "-c", "core.fsmonitor=false",
-  "-c", "commit.gpgsign=false",
-  "-c", "user.name=agentic-sdlc-lab",
-  "-c", "user.email=agentic-sdlc-lab@localhost",
-];
-
-/**
- * git as the server runs it in `cwd` (a worktree or a repo): GIT's settings, and hooks off on every OS. Hooks point
- * at a folder that doesn't exist, inside the repo's .git, where neither the agent (asks) nor a check (sandbox) can
- * create it. /dev/null would be C:\dev\null on Windows. Off for push and merge too: a repo can set core.hooksPath to
- * a tracked folder, and then the agent's files are the hooks.
- */
-export function labGit(cwd: string): (...args: string[]) => string {
-  const run = (args: string[]) => execFileSync("git", [...GIT, ...args], { cwd, encoding: "utf8", stdio: "pipe" });
-  const noHooks = path.resolve(cwd, run(["rev-parse", "--git-common-dir"]).trim(), "lab-no-hooks");
-  return (...args) => run(["-c", `core.hooksPath=${noHooks}`, ...args]);
-}
 
 /**
  * Re-renders the ticket's artifacts from the database into its worktree and commits that folder only

@@ -1,11 +1,12 @@
 import type { SDKResultSuccess } from "@anthropic-ai/claude-agent-sdk";
 import type { FeatureFactory, Run, StepContext } from "../../core/feature.ts";
-import { REVIEW_TOOLS } from "../../core/permissions.ts";
 import { status } from "../../core/statuses.ts";
 import type { Item, Ticket } from "../../core/store.ts";
-import { when } from "../artifacts/artifacts.ts";
-import { handoff } from "../gates/prompts.ts";
-import { renderReview, REVIEW_SCHEMA, type ReviewOutput, reviewFixPrompt, reviewPrompt } from "./prompts.ts";
+import { when } from "../../core/markdown.ts";
+import { type Handoff, renderReview, REVIEW_SCHEMA, type ReviewOutput, reviewFixPrompt, reviewPrompt } from "./prompts.ts";
+
+/** The reviewer reads code and nothing else: no Bash, no questions (it reports, the build fixes). */
+export const REVIEW_TOOLS = ["Read", "Glob", "Grep"];
 
 export interface ReviewSettings {
   maxRounds: number;
@@ -31,8 +32,10 @@ export const review = ({ maxRounds, diff }: ReviewSettings): FeatureFactory => (
     }
     if (!change.trim()) return next();
     const round = job.counters.reviewRound ?? 0;
-    const checkCommand = String(core.view(ticket).checkCommand ?? ""); // the checks feature's, if it's installed
-    enqueue(ticket.id, reviewPrompt(handoff(store, ticket.id), change, checkCommand), { phase: "review", label: `review, round ${round + 1}`, counters: { reviewRound: round } });
+    const checkCommand = String(core.view(ticket).checkCommand ?? ""); // the plan's, if there was one
+    // The spec and plan to judge against (gates'); without them, the request.
+    const docs = core.feature<{ handoff: (id: string) => Handoff }>("gates")?.handoff(ticket.id) ?? { request: ticket.prompt, plan: "" };
+    enqueue(ticket.id, reviewPrompt(docs, change, checkCommand), { phase: "review", label: `review, round ${round + 1}`, counters: { reviewRound: round } });
   }
 
   /** The reviewer's verdict. Blocking findings go back to the build's session, until maxRounds; then it waits for you. */

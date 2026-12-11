@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { parse } from "yaml";
-import { fenced, GIT } from "../artifacts/artifacts.ts";
+import { GIT } from "../../core/git.ts";
+import { fenced } from "../../core/markdown.ts";
 
 /**
  * Intent forms: GitHub's issue-form schema (https://docs.github.com/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-issue-forms),

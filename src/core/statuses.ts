@@ -18,12 +18,12 @@ export interface StatusInfo {
   resting: boolean;
   /** Cancel applies (the page shows the button). */
   cancellable: boolean;
-  /** Ship applies: a PR, or a merge into the repo's branch (step 05). */
-  shippable: boolean;
   /** When a run ends here, it's a milestone (the audit trail records it). */
   recorded: boolean;
   /** What a server restart turns it into: the run that was going is gone. */
   afterRestart?: string;
+  /** A feature's own flags (whether a ticket can ship…): the core passes them on to the page and never reads them. */
+  [flag: string]: unknown;
 }
 
 export const COLUMNS = ["Queued", "Running", "Needs you", "Done", "Stopped"] as const;
@@ -31,7 +31,7 @@ export const COLUMNS = ["Queued", "Running", "Needs you", "Done", "Stopped"] as 
 type Flags = Partial<Omit<StatusInfo, "column" | "label" | "tone">>;
 /** A status: its column, label and tone, then only the flags that are true. */
 export const status = (column: StatusInfo["column"], label: string, tone: StatusInfo["tone"], flags: Flags = {}): StatusInfo => ({
-  column, label, tone, followUp: false, resting: false, cancellable: false, shippable: false, recorded: false, ...flags,
+  column, label, tone, followUp: false, resting: false, cancellable: false, recorded: false, ...flags,
 });
 
 export const CORE_STATUSES: Record<string, StatusInfo> = {

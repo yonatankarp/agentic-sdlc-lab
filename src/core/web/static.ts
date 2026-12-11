@@ -18,10 +18,13 @@ export function staticFiles(): Routes {
     "/vendor/marked.js": "../node_modules/marked/lib/marked.umd.js",
     "/vendor/purify.js": "../node_modules/dompurify/dist/purify.js",
   };
-  for (const dir of ["", "js", "css"]) {
-    const abs = path.join(PUBLIC, dir);
-    if (!fs.existsSync(abs)) continue;
-    for (const f of fs.readdirSync(abs)) if (/^[\w-]+\.(js|css)$/.test(f)) files[`/${dir ? `${dir}/` : ""}${f}`] = path.join(dir, f);
+  // js/ and css/ with their core/ and features/ folders, at any depth; names are letters, digits, - and _ only.
+  for (const top of ["js", "css"]) {
+    if (!fs.existsSync(path.join(PUBLIC, top))) continue;
+    for (const rel of fs.readdirSync(path.join(PUBLIC, top), { recursive: true, encoding: "utf8" })) {
+      const parts = rel.split(path.sep);
+      if (parts.every((p) => /^[\w-]+$/.test(p) || /^[\w-]+\.(js|css)$/.test(p)) && /\.(js|css)$/.test(rel)) files[`/${top}/${parts.join("/")}`] = path.join(top, rel);
+    }
   }
   return {
     routes: Object.entries(files).map(([url, file]) => ({

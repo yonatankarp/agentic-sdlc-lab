@@ -3,7 +3,7 @@ import { found, HttpError, or, readJson, reply, type Routes, text } from "../../
 import { ticketModels } from "../../core/models.ts";
 import type { Lab } from "../../core/runner.ts";
 import type { Ticket } from "../../core/store.ts";
-import { createWorktree } from "../../worktree.ts";
+import { createWorktree } from "../../core/worktree.ts";
 import { loadForms, renderAnswers } from "./intent.ts";
 import { baseRef, branchOf, fetchClone, resolveRepo, type RepoSettings } from "./repos.ts";
 

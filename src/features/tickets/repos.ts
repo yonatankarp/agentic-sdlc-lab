@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { parseGitHub } from "../../core/git.ts";
 import { isInside } from "../../core/permissions.ts";
 
 /**
@@ -86,15 +87,6 @@ export function resolveRepo(input: unknown, s: RepoSettings): string {
   return real;
 }
 
-/**
- * owner/name from "owner/name", "https://github.com/owner/name(.git)" or "git@github.com:owner/name.git"; null
- * otherwise. Neither part may start with "-": it reaches `gh repo clone` as an argument, where it would be an option.
- */
-export function parseGitHub(input: string): { owner: string; name: string } | null {
-  const m = input.trim().match(/^(?:(?:https:\/\/)?github\.com\/|git@github\.com:)?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.][A-Za-z0-9._-]{0,99}?)(?:\.git)?\/?$/);
-  if (!m || m[2] === "." || m[2] === "..") return null;
-  return { owner: m[1], name: m[2] };
-}
 
 const run = promisify(execFile);
 

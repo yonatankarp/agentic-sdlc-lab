@@ -1,13 +1,15 @@
 import type { SDKResultSuccess } from "@anthropic-ai/claude-agent-sdk";
 import type { FeatureFactory, Run } from "../../core/feature.ts";
-import { PLAN_TOOLS } from "../../core/permissions.ts";
 import { status } from "../../core/statuses.ts";
 import type { Item, Ticket } from "../../core/store.ts";
-import { when } from "../artifacts/artifacts.ts";
+import { when } from "../../core/markdown.ts";
 import { buildPrompt, handoff, PLAN_SCHEMA, planFromSpecPrompt, planPrompt, type PlanOutput, revisePrompt, SPEC_SCHEMA, specPrompt, type SpecOutput } from "./prompts.ts";
 import { approvalRoutes } from "./routes.ts";
 
 type Doc = "spec" | "plan";
+
+/** The spec and plan phases can look but not touch: nothing here writes or runs commands. */
+export const PLAN_TOOLS = ["Read", "Glob", "Grep", "AskUserQuestion"];
 const strong = { tier: "strong", effort: "high" }; // a strong model decides what and how; a cheaper one builds
 
 /**
@@ -19,6 +21,9 @@ const strong = { tier: "strong", effort: "high" }; // a strong model decides wha
  */
 export const gates = (): FeatureFactory => (core) => {
   const { store, addItem, setStatus, enqueue, milestone } = core;
+  // The check command the plan agreed (check_command, since migration 4): null until a plan is approved, "" for none.
+  const checkCommandOf = (ticketId: string): string | null =>
+    (store.db.prepare("SELECT check_command FROM tickets WHERE id = ?").get(ticketId) as { check_command: string | null } | undefined)?.check_command ?? null;
 
   function setDocState(ticketId: string, kind: Doc, state: string, feedback = "", extra: Record<string, unknown> = {}): void {
     const doc = store.listItems(ticketId).findLast((i) => i.kind === kind);
@@ -68,7 +73,7 @@ export const gates = (): FeatureFactory => (core) => {
       const checkCommand = edited ?? (typeof proposed === "string" ? proposed : "");
       setDocState(ticketId, "plan", "approved", feedback, { checkCommand });
       store.updateTicket(ticketId, { phase: "build" });
-      core.feature<{ setCommand: (id: string, c: string) => void }>("checks")?.setCommand(ticketId, checkCommand);
+      store.db.prepare("UPDATE tickets SET check_command = ? WHERE id = ?").run(checkCommand, ticketId);
       addItem(ticketId, { kind: "user", text: approved, meta: {} });
       milestone(ticketId, "plan approved");
       enqueue(ticketId, buildPrompt(feedback, checkCommand, handoff(store, ticketId)));
@@ -94,7 +99,11 @@ export const gates = (): FeatureFactory => (core) => {
         if (s === "spec_review" || s === "plan_review") setDocState(ticketId, s === "spec_review" ? "spec" : "plan", "cancelled");
       },
     },
+    // The plan's check command, as you approved it: what checks runs and the reviewer is told about.
+    fields: (t) => ({ checkCommand: checkCommandOf(t.id) }),
     api: {
+      /** What a new session starts from: the approved spec (or the request) and the plan. */
+      handoff: (ticketId: string) => handoff(store, ticketId),
       reviewSpec: (ticketId: string, approve: boolean, feedback: string) => decide("spec", ticketId, approve, feedback),
       reviewPlan: (ticketId: string, approve: boolean, feedback: string, edited?: string) => decide("plan", ticketId, approve, feedback, edited),
     },

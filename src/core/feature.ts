@@ -33,7 +33,7 @@ export interface Feature {
   routes?: Route[];
   /** Its tables: SQL statements, in order, never edited once shipped (tracked per feature). */
   migrations?: string[];
-  /** Files of the audit trail it writes (see features/artifacts). */
+  /** Files of the audit trail it writes (name → Markdown, or null for none yet). */
   artifacts?: (ticket: Ticket, items: Item[]) => Record<string, string | null>;
   on?: Hooks;
   /** Background work once the server runs (ship: polling pull requests). */

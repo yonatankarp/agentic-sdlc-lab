@@ -78,8 +78,9 @@ src/core/           runs tickets and knows no feature: runner (queue, SDK sessio
 src/features/       one folder per feature, each with its phases, statuses, routes, columns and hooks:
                     gates (spec, plan), checks (sandbox), review, artifacts (audit trail), ship, debug,
                     tickets (create, repos, intent forms)
-src/worktree.ts     git worktree per ticket; the diff the reviewer reads
-src/guard.ts        localhost-only request check, API token
-public/js/, css/    board UI as ES modules and CSS per feature (no framework, no build; marked and DOMPurify served from node_modules)
+                    (the core names no feature; a feature names only the core and itself: test/core/architecture.test.ts)
+public/js/, css/    the board UI, split the same way into core/ and features/ (ES modules, no framework, no build;
+                    marked and DOMPurify served from node_modules)
+test/               core/ and features/ again; test/lab.ts builds a lab with fakes for them
 templates/intent/   the built-in intent forms (Feature, Bug)
 ```
