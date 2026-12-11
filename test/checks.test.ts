@@ -83,6 +83,21 @@ test("network: loopback yes, outside no (unless allowed)", mac, async () => {
   }
 });
 
+test("no Unix sockets in home (Docker's lives there), even with network on", mac, async () => {
+  for (const network of [false, true]) {
+    const { p, run } = fixture(network);
+    const sock = path.join(p.home, "docker.sock");
+    const server = net.createServer((s) => s.end("pong")).listen(sock);
+    await new Promise((r) => server.once("listening", r));
+    try {
+      const r = await run(`node -e 'require("net").connect("${sock}").on("data", d => { console.log(String(d)); process.exit(0) }).on("error", e => { console.log(e.code); process.exit(1) })'`);
+      assert.match(r.output, /EPERM/, `network ${network}`);
+    } finally {
+      server.close();
+    }
+  }
+});
+
 test("a check that runs too long is killed, with what it started", mac, async () => {
   const { run } = fixture();
   const started = Date.now();

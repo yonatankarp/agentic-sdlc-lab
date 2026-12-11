@@ -43,6 +43,9 @@ export function sandboxProfile(p: SandboxPaths): string {
     `(deny file-write* (require-not (require-any ${writable.join(" ")} (literal "/dev/null") (literal "/dev/tty") (regex #"^/dev/fd/"))))`,
     // file-read-data, not file-read*: path lookups still need metadata of the folders above the worktree.
     `(deny file-read-data (require-all ${sub(p.home)} (require-not (require-any ${readable.join(" ")}))))`,
+    // Even with network on: no Unix sockets in your home or Docker's. A check that can reach the Docker
+    // socket (~/.docker/run/docker.sock on Docker Desktop) can start a container outside this sandbox.
+    `(deny network-outbound (remote unix-socket ${sub(p.home)}) (remote unix-socket (path-literal "/private/var/run/docker.sock")))`,
     // Loopback only: bind, accept and connect on localhost. Careful: `(allow network* (local ip "localhost:*"))`
     // looks the same but also allows outbound connections to any address (measured; see the step 03 doc).
     ...(p.network

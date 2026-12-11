@@ -219,11 +219,13 @@ export function createRunner({ store, events, query, maxTurns, maxBudgetUsd, run
 
   /**
    * The human's verdict on a plan: approve (optionally with a note, and the check command as they edited it)
-   * or send it back with feedback.
+   * or send it back with feedback. No checkCommand (an old tab, curl): the one the plan proposed; "" turns checks off.
    */
-  function reviewPlan(ticketId: string, approve: boolean, feedback: string, checkCommand = ""): boolean {
+  function reviewPlan(ticketId: string, approve: boolean, feedback: string, edited?: string): boolean {
     const ticket = store.getTicket(ticketId);
     if (ticket?.status !== "plan_review") return false;
+    const proposed = store.listItems(ticketId).findLast((i) => i.kind === "plan")?.meta.checkCommand;
+    const checkCommand = edited ?? (typeof proposed === "string" ? proposed : "");
     setPlanState(ticketId, approve ? "approved" : "changes_requested", feedback, approve ? { checkCommand } : {});
     if (approve) {
       store.updateTicket(ticketId, { phase: "build", checkCommand });

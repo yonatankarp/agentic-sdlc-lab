@@ -46,8 +46,9 @@ If the agent ran the tests itself, through Bash, you'd approve every run and rel
 | | Allowed | Denied |
 |---|---|---|
 | Write | the worktree, a private check home, temp folders | everything else, including the repo's `.git` (no planting hooks that run later, outside the sandbox) |
-| Read | everything outside your home; in your home only the worktree, the check home, the repo's `.git`, and the toolchains on your `PATH` (`~/.sdkman`, `~/.nvm`…) | the rest of your home: `~/.ssh`, `~/.aws`, other projects, browser profiles |
+| Read | everything outside your home; in your home only the worktree, the check home, the repo's `.git`, and the toolchains on your `PATH` (`~/.sdkman`, `~/.nvm`…) | the *contents* of the rest of your home: `~/.ssh`, `~/.aws`, other projects, other tickets' worktrees, the lab's database, browser profiles |
 | Network | loopback (localhost) | everything else, unless `VERIFY_NETWORK=1` |
+| Unix sockets | system ones outside your home | any in your home, and Docker's, even with `VERIFY_NETWORK=1` |
 | Env | `PATH`, locale, `JAVA_HOME`, and a private `HOME` | everything else: API keys and tokens in your shell never reach a check |
 
 **A private `HOME`** (`~/.agentic-sdlc-lab/check-home`): Gradle, Maven, npm, cargo and pip keep their caches under `HOME`, so a check writes its caches there and never into your real ones. That matters because a check that could write to your real `~/.m2` could plant a bad jar that your *other* projects would later run, outside any sandbox.
@@ -64,6 +65,8 @@ All of these were tested on this Mac; the tests in `test/checks.test.ts` run the
 2. **Gradle needs loopback.** It opens a local UDP socket for file-lock coordination, and its client talks to a single-use daemon over TCP. With no network at all it fails at startup.
 3. **The JVM ignores `$HOME`.** Java takes `user.home` from the system user database, so Gradle kept looking for your real `~/.gradle` (and the sandbox, correctly, refused). Checks also get `JAVA_TOOL_OPTIONS=-Duser.home=<check home>`, which every JVM picks up. Gradle then compiled offline from a warm private cache.
 4. **`/private/var/folders` is too broad to make writable.** It also holds other apps' caches. Only this process's own temp folder (`TMPDIR`) and `/private/tmp` are writable.
+5. **The Docker socket is an exit.** On this Mac `/var/run/docker.sock` points into your home (`~/.docker/run/docker.sock`). A check that can talk to it can start a container with your disk mounted, outside any sandbox. With network off, all Unix sockets are blocked anyway; with `VERIFY_NETWORK=1` a separate rule still blocks sockets in your home and Docker's.
+6. **The default layout holds.** With the data folder and the repo under your real home, `node --test` and `git status` work in the worktree, while reading `lab.db`, `token-hash`, a sibling worktree or another project, and writing the repo's `.git`, all get "Operation not permitted". Gradle compiles there too.
 
 ## Decision 3: the loop and its limit
 
@@ -73,25 +76,41 @@ All of these were tested on this Mac; the tests in `test/checks.test.ts` run the
 - Cancelling a ticket while its checks run kills them, and the ticket ends cancelled.
 - Each check result is a card: the command, pass/fail, exit code, duration, the round, and the end of the output.
 
+If the approve request carries no command at all (a tab still running the old page, or curl), the plan's proposed command is used; only an explicit empty string turns checks off.
+
 `Job.fixRound` carries the round through the queue. It's in memory only: after a restart a running ticket is "interrupted", and your next message starts at round 0 anyway.
 
 ## Tried for real
 
-A scratch repo with a failing test, haiku, $0.009 for two tickets:
+A scratch repo with a failing test, haiku, about $0.011 for three tickets:
 
 1. The planner proposed `node --test`. I approved it edited to `node --test && test -f CHANGELOG.md`.
 2. The build fixed `add` and wrote tests. It also asked to run the checks itself through Bash; denied with "the server runs them".
 3. Check, round 0: the tests passed but `test -f` failed → exit 1. The fix run worked out from the command that `CHANGELOG.md` was missing and created it. Check, round 1: passed → done.
-4. Second ticket, entirely from the browser: the planner asked a question, then proposed `node --test`. Approved from the plan card. The build agent said it didn't run the tests "since the server runs `node --test`". Checks passed.
+4. A "Request changes" round live: the revised plan, from a resumed session, still came back as structured output (Markdown plan, filled command). Resuming keeps `outputFormat`.
+5. Second ticket, entirely from the browser: the planner asked a question, then proposed `node --test`. Approved from the plan card. The build agent said it didn't run the tests "since the server runs `node --test`". Checks passed.
 
 ## What it doesn't do
 
+- **Hide what exists in your home.** Only *reading contents* is blocked (`file-read-data`), because path lookups need to see the folders above the worktree. A check can still `stat` a path in your home: learn that a file exists, and its size.
+- **Keep localhost private.** Loopback is open, because Gradle needs it. So agent-written test code can reach any service on localhost that doesn't ask for credentials: a dev database, another dev server. The lab's own API is safe: it needs the token.
+- **Protect much if your data folder is in `/tmp`.** `/private/tmp` is writable inside the sandbox. With `DATA_DIR` there (fine for experiments), a check could change the database or other worktrees. The default, `~/.agentic-sdlc-lab`, is protected.
 - **Catch an agent that weakens the tests.** Told "the checks fail", an agent may change the test rather than the code. The fix prompt says to fix the cause and to explain any change to a check, but nothing enforces it. That's what the reviewer in step 04 is for.
 - **Install dependencies.** No network by default, and there's no separate "setup" step. A safer design would download dependencies from your unmodified base branch with network, then run the agent's code offline; it's more code, so not yet.
 - **Work for tools that ignore both `$HOME` and `user.home`.** Some macOS tools look up the home folder from the system directly. They fail loudly (the check card shows "Operation not permitted"), not silently.
 - **Keep tickets' caches apart.** The private check home is shared by all tickets on this server: one ticket's check could poison a cache another ticket's check uses. Both are still sandboxed.
 - **Run off macOS.** `sandbox-exec` is macOS only. Apple marks it deprecated, but it's what Claude Code and browsers use; on Linux the equivalent would be `bubblewrap`.
 - **Long-lived daemons.** A daemon a check starts (a Gradle daemon without `--no-daemon`, say) can outlive the check. It stays inside the sandbox. Not measured.
+
+## Decided without you
+
+These came up while building; tell me if you'd decide differently.
+
+- **Reads are allowed everywhere outside your home** (system folders, `/opt/homebrew`, `/Applications`). Tools and compilers live there. Inside your home it's an allow-list.
+- **Only reading contents is blocked**, not seeing that paths exist (see above).
+- **One check home for all tickets**, so caches stay warm between tickets.
+- **`JAVA_TOOL_OPTIONS=-Duser.home=…`** for every check, so JVM tools use the check home. Every JVM prints "Picked up JAVA_TOOL_OPTIONS" in the output.
+- **3 fix rounds means up to 4 check runs**: the first check, then one after each fix.
 
 ## Try it
 

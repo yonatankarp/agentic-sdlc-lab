@@ -152,7 +152,8 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse): Promi
     const body = await readJson(req);
     const approve = body.approve === true;
     const feedback = text(body.feedback, "feedback", 20_000, !approve); // sending a plan back needs a reason
-    const checkCommand = text(body.checkCommand, "checkCommand", 2_000, false); // as you edited it; "" = no checks
+    // As you edited it; "" = no checks; absent = the one the plan proposed.
+    const checkCommand = body.checkCommand === undefined ? undefined : text(body.checkCommand, "checkCommand", 2_000, false);
     if (!runner.reviewPlan(ticket.id, approve, feedback, checkCommand)) throw new HttpError(409, "The ticket has no plan waiting for review");
     return send(res, 202, { ok: true });
   }

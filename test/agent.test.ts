@@ -304,6 +304,24 @@ test("approving saves the command as edited; the build is checked and passes", a
   assert.equal(check.text, "all green");
 });
 
+test("approving without a command field keeps the proposed one; an empty one turns checks off", async () => {
+  for (const [edited, expected] of [[undefined, "npm test"], ["", ""]] as const) {
+    let runs = 0;
+    const { store, runner, checkCalls, statusIs } = setup(async function* () {
+      runs++;
+      yield runs === 1 ? planResult("npm test") : result(0.02);
+    }, "plan");
+    const review = statusIs("plan_review");
+    runner.enqueue("t-1", "plan it", false);
+    await review;
+    const done = statusIs("done");
+    runner.reviewPlan("t-1", true, "", edited);
+    await done;
+    assert.equal(store.getTicket("t-1")!.checkCommand, expected);
+    assert.equal(checkCalls.length, expected ? 1 : 0);
+  }
+});
+
 test("no agreed command: the build finishes without checks", async () => {
   const { runner, checkCalls, statusIs } = setup(async function* () {
     yield result(0.01);
