@@ -112,6 +112,13 @@ $("followup").onsubmit = async (e) => {
     report(err);
   }
 };
+// Enter sends, Shift+Enter is a new line (not while an input method is composing a character).
+$("followup").prompt.onkeydown = (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    $("followup").requestSubmit();
+  }
+};
 $("d-cancel").onclick = () => api("POST", `/api/tickets/${state.selectedId}/cancel`).catch(report);
 $("d-close").onclick = () => {
   state.selectedId = null;
