@@ -30,7 +30,7 @@ The lessons in [`docs/lessons/`](docs/lessons/) walk through the code line by li
 | [06f](docs/steps/06f-features.md) | Features plug in | No behaviour change: the core never names a feature; phases, statuses, permission rules, columns and hooks come from `src/features/*` | ✅ |
 | [06b](docs/steps/06b-evals.md) | Evals | `npm run eval`: the build runs on small tasks with tests it never sees, per model; pass rate, cost, turns and time. Unattended, so the agent's Bash runs in the SDK's sandbox | ✅ |
 | [07](docs/steps/07-context.md) | Context | Every session gets the repo's CLAUDE.md (with its @imports) and its skills, read at the commit the ticket started from, without the repo's settings; a skill can't grant tools that skip your approval | ✅ |
-| 07b | Issue tracker | Tickets from GitHub issues | |
+| [07b](docs/steps/07b-issues.md) | Issue tracker | For a repo on GitHub, the new-ticket dialog starts a ticket from an open issue: its body and the comments of people with write access, read by the server with gh. The lab comments on the issue and the PR closes it | ✅ |
 | 08 | Scale | 2–3 tickets at once; the agent's Bash runs in the step 03 sandbox instead of asking each time | |
 
 The roadmap follows Anthropic's [AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook) where it fits a single-user tool: intent → spec → plan → build → verify → review → ship, each stage leaving a committed artifact the next one reads. Production monitoring is out of scope.

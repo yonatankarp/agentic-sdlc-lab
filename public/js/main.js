@@ -11,6 +11,7 @@ import "./features/gates.js";
 import "./features/checks.js";
 import "./features/review.js";
 import "./features/ship.js";
+import "./features/issues.js";
 import "./features/debug.js";
 
 // The board's columns and what each status allows come from the server (statuses.ts): one table, not two.

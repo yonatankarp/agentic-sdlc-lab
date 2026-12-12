@@ -1,10 +1,8 @@
-import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
 import type { Core } from "../../core/feature.ts";
 import type { Ticket } from "../../core/store.ts";
-import { labGit, parseGitHub } from "../../core/git.ts";
+import { type Gh, githubOrigin, labGit } from "../../core/git.ts";
 
 /**
  * Step 05: a finished ticket leaves the lab. A repo whose origin is on GitHub gets a pull request, opened on its own
@@ -13,9 +11,6 @@ import { labGit, parseGitHub } from "../../core/git.ts";
  */
 
 /** Runs gh; tests pass a fake. */
-export type Gh = (args: string[], cwd: string) => Promise<string>;
-const execFileAsync = promisify(execFile);
-export const gh: Gh = async (args, cwd) => (await execFileAsync("gh", args, { cwd, timeout: 2 * 60_000 })).stdout;
 
 export interface ShipDeps {
   core: Core;
@@ -26,14 +21,6 @@ export interface ShipDeps {
 
 const message = (e: unknown) => String((e as { stderr?: string }).stderr || (e instanceof Error ? e.message : e)).trim();
 
-/** owner/name when the repo's origin is on GitHub. The configured URL, not one rewritten by insteadOf. */
-export function githubOrigin(repo: string): { owner: string; name: string } | null {
-  try {
-    return parseGitHub(execFileSync("git", ["config", "--get", "remote.origin.url"], { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim());
-  } catch {
-    return null; // no origin
-  }
-}
 
 export type Shipper = ReturnType<typeof createShipper>;
 
@@ -54,6 +41,8 @@ export function shipFields(core: Core, id: string): ShipFields {
 export function createShipper(deps: ShipDeps) {
   const { core } = deps;
   const { store, addItem } = core;
+  /** The issue the ticket came from, when the issues feature is installed: the PR closes it and tells it. */
+  const issues = () => core.feature<{ prNote: (t: Ticket) => string | undefined; prOpened: (t: Ticket, url: string) => void }>("issues");
   /** The audit trail's folder, when the artifacts feature is installed: the commit and the PR point at it. */
   const trail = (t: Ticket): string | undefined => core.feature<{ dir: (t: Ticket) => string }>("artifacts")?.dir(t);
   const ticket = (id: string): ShipTicket | undefined => {
@@ -75,7 +64,9 @@ export function createShipper(deps: ShipDeps) {
   }
 
   function prBody(t: ShipTicket): string {
-    const request = t.prompt.length > 4000 ? `${t.prompt.slice(0, 4000)}\n\n[cut]` : t.prompt;
+    // From an issue: the issue is the description. Quoting it would ping everyone it @mentions, and its #refs.
+    const closes = issues()?.prNote(t);
+    const request = closes ?? (t.prompt.length > 4000 ? `${t.prompt.slice(0, 4000)}\n\n[cut]` : t.prompt);
     const dir = trail(t);
     return `${request}\n\n---\nOpened by agentic-sdlc-lab, ticket \`${t.id}\`.${dir ? ` The spec, plan, checks and review are in \`${dir}/\` on this branch.` : ""}`;
   }
@@ -93,6 +84,7 @@ export function createShipper(deps: ShipDeps) {
         const out = await deps.gh(["pr", "create", "--head", t.branch, ...base, "--title", t.title, "--body", prBody(t)], t.worktree);
         url = out.trim().split("\n").pop()!;
         addItem(t.id, { kind: "ship", text: "Opened a pull request.", meta: { url } });
+        issues()?.prOpened(t, url);
       }
       setStatus(t.id, "pr_open", url);
     } catch (e) {

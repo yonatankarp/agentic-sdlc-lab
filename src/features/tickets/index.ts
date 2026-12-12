@@ -44,6 +44,9 @@ export function tickets({ lab, repos, worktreeRoot }: TicketDeps): Routes {
             const form = loadForms(repo).forms.find((f) => f.id === body.form);
             if (!form) throw new HttpError(400, `There is no intent form "${String(body.form)}"`);
             prompt = await or(400, () => renderAnswers(form, body.answers as Record<string, unknown>));
+            // What a feature adds after the answers (issues: where they came from, and the issue's comments).
+            const appendix = text(body.appendix, "appendix", 20_000, false);
+            if (appendix) prompt += `\n\n${appendix}`;
             titlePrefix = form.title;
           } else prompt = text(body.prompt, "prompt", 20_000);
           const firstLine = prompt.split("\n").find((l) => l.trim() && !/^(#{1,6} |`{3,})/.test(l)) ?? prompt;
@@ -63,7 +66,7 @@ export function tickets({ lab, repos, worktreeRoot }: TicketDeps): Routes {
           const first = lab.begin(draft, { prompt, body }); // a feature's first phase (the spec, the plan), or the build
           const ticket = { ...draft, phase: first.phase };
           store.createTicket(ticket);
-          lab.created(ticket, { baseBranch: branchOf(repo, base) });
+          lab.created(ticket, { baseBranch: branchOf(repo, base), body });
           lab.addItem(id, { kind: "user", text: prompt, meta: {} });
           lab.core.milestone(id, "ticket created");
           lab.enqueue(id, first.prompt);

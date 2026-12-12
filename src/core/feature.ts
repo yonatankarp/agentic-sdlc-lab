@@ -56,10 +56,16 @@ export interface SessionAdds {
   tools?: string[];
 }
 
+/** What a new ticket's creation tells the features: its base branch, and the request as sent (a feature's own fields). */
+export interface Created {
+  baseBranch: string | null;
+  body: Record<string, unknown>;
+}
+
 /** What happens, as it happens. Handlers run in feature order. */
 export interface Hooks {
   /** A new ticket, before its first run. baseBranch: the branch its worktree started from (null: a detached HEAD). */
-  created?: (ticket: Ticket, ctx: { baseBranch: string | null }) => void;
+  created?: (ticket: Ticket, ctx: Created) => void;
   runStart?: (run: Run) => void;
   message?: (run: Run, msg: SDKMessage) => void;
   /** Before an item of the run is stored: a handler may add to its meta. */
@@ -68,6 +74,8 @@ export interface Hooks {
   decision?: (run: Run, toolUseId: string, how: string) => void;
   /** A moment worth recording: a status with `recorded`, or a step like "plan approved". */
   milestone?: (ticketId: string, name: string) => void;
+  /** Every status change, as it's stored (not a server restart's interrupted). */
+  status?: (ticket: Ticket, status: string) => void;
   /** The ticket came to rest (after its run, or a cancel), after its milestone. */
   settled?: (ticketId: string, status: string) => void;
   /** Cancel on a ticket that waits for you, before it becomes cancelled. */

@@ -7,8 +7,9 @@ import os from "node:os";
 import path from "node:path";
 import { openStore, type Item } from "../../../src/core/store.ts";
 import { ARTIFACTS_ROOT } from "../../../src/features/artifacts/artifacts.ts";
+import { issues } from "../../../src/features/issues/index.ts";
 import { shipping } from "../../../src/features/ship/index.ts";
-import { githubOrigin, type Gh } from "../../../src/features/ship/ship.ts";
+import { type Gh, githubOrigin } from "../../../src/core/git.ts";
 import { branchOf } from "../../../src/features/tickets/repos.ts";
 import { createTicket, makeLab, MODELS, type TestTicket } from "../../lab.ts";
 import { createWorktree, reviewDiff } from "../../../src/core/worktree.ts";
@@ -24,7 +25,7 @@ const write = (dir: string, file: string, text: string) => {
  * A repo whose origin reads as GitHub, while pushes land in a local bare repo (insteadOf rewrites the URL). A
  * hooks folder that the repo tracks, like .githooks: once the agent edits it, its files would be the hooks.
  */
-function setup(opts: { github?: boolean } = {}) {
+function setup(opts: { github?: boolean; issue?: number } = {}) {
   const root = tmp();
   const bare = path.join(root, "github.git");
   git(root, "init", "-q", "--bare", "-b", "main", bare);
@@ -59,11 +60,16 @@ function setup(opts: { github?: boolean } = {}) {
     calls.push(args);
     if (args[1] === "create") return "Creating pull request…\nhttps://github.com/octo/repo/pull/7\n";
     if (args[1] === "view") return `${prState}\n`;
+    if (args[0] === "issue" || args[0] === "label") return "";
     throw new Error(`unexpected gh ${args.join(" ")}`);
   };
   const events = new EventEmitter();
   events.on("item", (it: Item) => items.push(it));
-  const lab = makeLab({ store, events, more: [shipping({ gh, diff: (t) => reviewDiff(t.repo, t.worktree, "HEAD", undefined, [ARTIFACTS_ROOT]), pollMin: 0 })] });
+  const lab = makeLab({ store, events, more: [
+    shipping({ gh, diff: (t) => reviewDiff(t.repo, t.worktree, "HEAD", undefined, [ARTIFACTS_ROOT]), pollMin: 0 }),
+    ...(opts.issue ? [issues({ gh, allowed: () => true })] : []),
+  ] });
+  if (opts.issue) lab.created(store.getTicket("t-1")!, { baseBranch: ticket.baseBranch!, body: { issue: opts.issue } });
   type Shipper = { afterDone: (id: string) => void; ship: (id: string) => Promise<void>; poll: () => Promise<void> };
   const shipper = lab.feature<Shipper>("ship")!;
   const settled = async () => {
@@ -197,4 +203,27 @@ test("a restart cuts a push off: the ticket can ship again without a new agent r
   store.createTicket({ ...s.store.getTicket("t-1")!, status: "shipping" });
   store.markInterrupted(s.lab.statuses);
   assert.equal(store.getTicket("t-1")!.status, "ship_failed");
+});
+
+test("a ticket from an issue: the PR closes it, and the issue hears when the ticket starts and when the PR opens", async () => {
+  const s = setup({ issue: 12 });
+  write(s.worktree, "math.js", "export const add = (a, b) => a + b;\n");
+  s.shipper.afterDone("t-1");
+  await s.settled();
+  assert.equal(s.store.getTicket("t-1")!.status, "pr_open");
+  const create = s.calls.find((c) => c[1] === "create")!;
+  assert.match(create[create.indexOf("--body") + 1], /^Closes octo\/repo#12\n\n---\nOpened by agentic-sdlc-lab/, "the issue, not the request quoting it");
+  await new Promise((r) => setImmediate(r));
+  const comments = s.calls.filter((c) => c[0] === "issue" && c[1] === "comment");
+  assert.deepEqual(comments.map((c) => c.slice(2, 5)), [["12", "-R", "octo/repo"], ["12", "-R", "octo/repo"]]);
+  assert.match(comments[0][6], /An agent started on this issue .*ticket `t-1`/);
+  assert.equal(comments[1][6], "Pull request: https://github.com/octo/repo/pull/7");
+  // The label followed the ticket: done (shipping), shipping, PR open; created once each, the old one removed.
+  const edits = s.calls.filter((c) => c[1] === "edit").map((c) => c.slice(5).join(" "));
+  assert.deepEqual(edits, ["--add-label agent: shipping", "--add-label agent: pr open --remove-label agent: shipping"]);
+  s.setPrState("MERGED");
+  await s.shipper.poll();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(s.calls.filter((c) => c[1] === "edit").at(-1)!.slice(5).join(" "), "--remove-label agent: pr open", "merged: no label (the issue closes)");
+  assert.deepEqual(s.lab.view(s.store.getTicket("t-1")!).issue, { repo: "octo/repo", number: 12, url: "https://github.com/octo/repo/issues/12" });
 });

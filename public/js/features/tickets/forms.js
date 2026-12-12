@@ -12,6 +12,7 @@ stylesheet("/css/features/tickets.css");
 let forms = [];
 let formId = null; // null: Blank, free text
 let formErrors = []; // the repo's forms that couldn't be read: a note for whoever maintains them, not an error for you
+let appendix = ""; // text a feature put after the form's answers (a prefill); dropped when you pick another form
 
 export function renderPicker() {
   const choices = [...forms.map((f) => [f.id, f.name, f.description]), [null, "Blank", "Free text, no form"]];
@@ -23,6 +24,7 @@ export function renderPicker() {
         ariaPressed: String(id === formId),
         onclick: () => {
           formId = id;
+          appendix = "";
           renderPicker();
           renderFields();
         },
@@ -80,8 +82,11 @@ function answers(f, form) {
 }
 
 // A repo can bring its own intent forms (docs/agentic/templates), so they follow the chosen repo.
-/** The options features put in the dialog's footer (gates: Spec first), sent by name. */
-const options = (f) => Object.fromEntries([...f.querySelectorAll(".dialog-foot input[type=checkbox]")].map((i) => [i.name, i.checked]));
+/** What features add to the dialog, sent by name: footer checkboxes (gates: Spec first), and fields marked data-option (issues: the issue). */
+const options = (f) => ({
+  ...Object.fromEntries([...f.querySelectorAll(".dialog-foot input[type=checkbox]")].map((i) => [i.name, i.checked])),
+  ...Object.fromEntries([...f.querySelectorAll("[data-option]")].filter((i) => i.value).map((i) => [i.name, i.value])),
+});
 
 export async function loadForms() {
   const repo = $("new").repo.value;
@@ -107,10 +112,11 @@ $("new").onsubmit = async (e) => {
   e.preventDefault();
   const f = e.target;
   const form = forms.find((x) => x.id === formId);
-  const intent = form ? { form: form.id, answers: answers(f, form) } : { prompt: f.prompt.value };
+  const intent = form ? { form: form.id, answers: answers(f, form), ...(appendix && { appendix }) } : { prompt: f.prompt.value };
   try {
     const t = await api("POST", "/api/tickets", { repo: f.repo.value, title: f.title.value, models: chosenModels(f), ...options(f), ...intent });
     f.reset();
+    appendix = "";
     f.repo.value = localStorage.getItem("repo") ?? ""; // the next ticket likely goes to the same repo
     renderFields(); // back to the form's own defaults
     state.tickets.set(t.id, t);
@@ -120,3 +126,35 @@ $("new").onsubmit = async (e) => {
     report(err);
   }
 };
+
+// A feature can fill the dialog (issues: an issue you picked) with a "prefill" event on the form. Sections, as
+// "### Label" parts of an issue filed through a GitHub issue form, go into the form whose fields have those labels;
+// anything else is free text in Blank.
+$("new").addEventListener("prefill", ({ detail }) => {
+  const f = $("new");
+  const key = (s) => s.trim().toLowerCase();
+  const fieldsOf = (form) => form.body.filter((x) => x.type !== "markdown");
+  const form = detail.sections?.length
+    ? forms.find((x) => detail.sections.every((s) => fieldsOf(x).some((y) => key(y.attributes.label) === key(s.label))))
+    : null;
+  formId = form?.id ?? null;
+  appendix = form ? detail.appendix ?? "" : "";
+  renderPicker();
+  renderFields();
+  f.title.value = detail.title;
+  if (!form) return void (f.prompt.value = detail.prompt);
+  for (const field of fieldsOf(form)) {
+    const value = detail.sections.find((s) => key(s.label) === key(field.attributes.label))?.text ?? "";
+    const name = `f-${field.id}`;
+    if (field.type === "checkboxes") {
+      const checked = new Set([...value.matchAll(/^- \[[xX]\] (.+)$/gm)].map((m) => m[1].trim()));
+      for (const box of f.querySelectorAll(`input[name="${name}"]`)) box.checked = checked.has(box.value);
+    } else if (field.type === "dropdown") {
+      const picked = value.split(",").map((v) => v.trim());
+      for (const o of f.elements[name].options) o.selected = !!o.value && picked.includes(o.value);
+    } else {
+      // shortcut: a `render` field arrives fenced from GitHub and is fenced again by the server; strip it if that shows up
+      f.elements[name].value = value;
+    }
+  }
+});

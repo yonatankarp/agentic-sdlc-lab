@@ -3,7 +3,8 @@ import type { FeatureFactory } from "../../core/feature.ts";
 import { found, HttpError, or } from "../../core/http.ts";
 import { status } from "../../core/statuses.ts";
 import type { Ticket } from "../../core/store.ts";
-import { createShipper, type Gh, githubOrigin, shipFields } from "./ship.ts";
+import { type Gh, githubOrigin } from "../../core/git.ts";
+import { createShipper, shipFields } from "./ship.ts";
 
 export interface ShipSettings {
   gh: Gh;
