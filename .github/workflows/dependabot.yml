@@ -1,0 +1,22 @@
+# Approves a Dependabot PR for a minor or patch update and arms GitHub's auto-merge, which waits for the
+# checks main requires (the test jobs). Major updates are left for you. The workflow is shared:
+# https://github.com/yonatankarp/github-actions/blob/main/.github/workflows/dependabot-auto-merge.md
+name: dependabot
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  auto-merge:
+    if: ${{ github.event.pull_request.user.login == 'dependabot[bot]' }}
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: yonatankarp/github-actions/.github/workflows/dependabot-auto-merge.yml@v2
+    secrets:
+      # A Dependabot secret: a run started by Dependabot sees only those.
+      GITHUB_PAT: ${{ secrets.CI_PAT }}
