@@ -60,7 +60,7 @@ function setup(opts: { github?: boolean; issue?: number } = {}) {
     calls.push(args);
     if (args[1] === "create") return "Creating pull request…\nhttps://github.com/octo/repo/pull/7\n";
     if (args[1] === "view") return `${prState}\n`;
-    if (args[0] === "issue" && args[1] === "comment") return "";
+    if (args[0] === "issue" || args[0] === "label") return "";
     throw new Error(`unexpected gh ${args.join(" ")}`);
   };
   const events = new EventEmitter();
@@ -218,5 +218,12 @@ test("a ticket from an issue: the PR closes it, and the issue hears when the tic
   assert.deepEqual(comments.map((c) => c.slice(2, 5)), [["12", "-R", "octo/repo"], ["12", "-R", "octo/repo"]]);
   assert.match(comments[0][6], /An agent started on this issue .*ticket `t-1`/);
   assert.equal(comments[1][6], "Pull request: https://github.com/octo/repo/pull/7");
+  // The label followed the ticket: done (shipping), shipping, PR open; created once each, the old one removed.
+  const edits = s.calls.filter((c) => c[1] === "edit").map((c) => c.slice(5).join(" "));
+  assert.deepEqual(edits, ["--add-label agent: shipping", "--add-label agent: pr open --remove-label agent: shipping"]);
+  s.setPrState("MERGED");
+  await s.shipper.poll();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(s.calls.filter((c) => c[1] === "edit").at(-1)!.slice(5).join(" "), "--remove-label agent: pr open", "merged: no label (the issue closes)");
   assert.deepEqual(s.lab.view(s.store.getTicket("t-1")!).issue, { repo: "octo/repo", number: 12, url: "https://github.com/octo/repo/issues/12" });
 });

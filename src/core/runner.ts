@@ -70,7 +70,9 @@ export function createLab(deps: LabDeps) {
   const view = (t: Ticket) => Object.assign({ ...t }, ...features.map((f) => f.fields?.(t) ?? {}));
   function setStatus(id: string, status: string): void {
     if (!statuses[status]) throw new Error(`No feature registers the status "${status}"`);
-    events.emit("ticket", view(store.updateTicket(id, { status })));
+    const ticket = store.updateTicket(id, { status });
+    events.emit("ticket", view(ticket));
+    hook("status", ticket, status);
   }
 
   function addItem(ticketId: string, { kind, text, meta }: NewItem, id: string = randomUUID()): Item {

@@ -4,7 +4,8 @@ import { EventEmitter } from "node:events";
 import type { Gh } from "../../../src/core/git.ts";
 import { openStore } from "../../../src/core/store.ts";
 import { getIssue, renderIssue, type Issue } from "../../../src/features/issues/github.ts";
-import { issues } from "../../../src/features/issues/index.ts";
+import { issues, labelFor } from "../../../src/features/issues/index.ts";
+import { CORE_STATUSES, status } from "../../../src/core/statuses.ts";
 import { makeLab } from "../../lab.ts";
 
 const issue = (comments: Issue["comments"] = []): Issue => ({
@@ -68,4 +69,18 @@ test("from a form: the appendix has the comments and where they came from, not t
   assert.match(a, /Also cache it/);
   assert.doesNotMatch(a, /<issue|Slow/);
   assert.equal(renderIssue("octo/repo", issue(), { body: false }), "From GitHub issue octo/repo#12: Search is slow\nhttps://github.com/octo/repo/issues/12");
+});
+
+test("the issue's label: the step, or that it needs you or stopped; none once merged", () => {
+  const at = (s: string, phase: string, info = CORE_STATUSES[s]) => labelFor(s, info, phase);
+  assert.equal(at("running", "spec"), "agent: spec");
+  assert.equal(at("queued", "plan"), "agent: plan");
+  assert.equal(at("running", "build"), "agent: building");
+  assert.equal(at("checking", "build", status("Running", "Running checks", "active")), "agent: checks");
+  assert.equal(at("reviewing", "review", status("Running", "In review", "active", { step: "review" })), "agent: review");
+  assert.equal(at("needs_input", "build"), "agent: needs you");
+  assert.equal(at("spec_review", "spec", status("Needs you", "Approve spec", "attention")), "agent: needs you");
+  assert.equal(at("cancelled", "build"), "agent: stopped");
+  assert.equal(at("pr_open", "build", status("Done", "PR open", "success", { step: "ship" })), "agent: pr open");
+  assert.equal(at("merged", "build", status("Done", "Merged", "merged", { step: "finished" })), null);
 });

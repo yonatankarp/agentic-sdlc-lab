@@ -10,6 +10,7 @@ Until now every ticket started from text you typed. Most real work is already wr
 
 This repo's `.github/ISSUE_TEMPLATE/` now holds the lab's own Feature and Bug forms, so its issues are filed in that structure. A test keeps them the same as `templates/intent/`. Another repo gets this by copying the two files; the app doesn't require it, since the built-in forms already match those issues.
 - **The lab writes back.** When the ticket is created it comments on the issue: an agent started, with the ticket and branch. When ship opens the PR it comments the PR's link. The PR's description is just `Closes owner/repo#N`, so GitHub closes the issue when the PR merges into the default branch. It doesn't quote the issue: GitHub would notify everyone the quote @mentions and link every #reference in it. A comment that fails (no access to that repo, say) is shown on the ticket, and the ticket goes on.
+- **The issue's label shows the step.** One `agent: …` label at a time, swapped as the ticket moves: `spec`, `plan`, `building`, `checks`, `review`, `shipping`, `pr open`, plus `needs you` (an approval, a question, or something failed) and `stopped`. When the PR merges the label goes away, since the issue closes. A ticket you stopped, or a closed PR, leaves `agent: stopped`, so you can see an agent tried. The lab creates a label on the repo the first time it needs it. A server restart that interrupts a run doesn't update the label; the next status change does.
 
 The drawer links the ticket's issue next to its PR.
 
@@ -20,6 +21,7 @@ A new feature, `src/features/issues/`, with no change to how the core runs an ag
 - `github.ts` lists and reads issues through `gh issue list` / `gh issue view --json`, and `renderIssue()` turns one into the request.
 - `index.ts` adds two routes (`GET /api/issues?repo=` and `GET /api/issues/:n?repo=`), a `ticket_issues` table, and a `created` handler. The handler links the ticket when the request carried `issue`, then comments.
 - `formSections()` splits an issue-form body into its sections. The dialog gets a `prefill` event (tickets' `forms.js`) that any feature can send: issues sends the issue, and the tickets feature picks the form and fills it. The issues feature never touches the tickets feature's code. A form ticket's request can carry an `appendix` after its answers.
+- A new core hook, `status`, fires on every status change. `labelFor()` maps a status to a label from what the status already says: its column (Needs you, Stopped), its step, or the ticket's phase. Changes for one ticket are applied in order, through a promise chain.
 - The core's `created` hook now also gets the request body (`ctx.body`), so a feature can read its own fields from it, like `gates` reads "Spec first" from its checkbox.
 - `githubOrigin()` and the `gh` runner moved from ship to `core/git.ts`: two features need them now, and a feature may only import the core.
 - Ship asks for the issues feature by name (`core.feature("issues")`) for the `Closes` line and the comment. Without it installed, ship works as before. This is how ship already finds the audit trail.
