@@ -23,13 +23,12 @@ The lessons in [`docs/lessons/`](docs/lessons/) walk through the code line by li
 | [04](docs/steps/04-review.md) | Review | After the checks pass, a reviewer agent with fresh context checks the diff against the spec and plan and writes `review.md`; blocking findings go back to the build (bounded). Fix runs may not edit tests without asking | ✅ |
 | [04b](docs/steps/04b-repos.md) | Repos | Pick the repository per ticket in the UI: git repos found under `REPO_ROOTS`, or a GitHub repo cloned on request; `TARGET_REPO` is optional | ✅ |
 | [05](docs/steps/05-ship.md) | Ship | A diff view; once the review passes, a GitHub repo gets a pull request on its own, any other repo a local merge on your button; a merged or closed PR removes the worktree | ✅ |
-| 05b | CI agents | An agent reviewing or fixing PRs in GitHub Actions | |
 | [06](docs/steps/06-observe.md) | Observe | A Debug tab per ticket (each agent run's tokens, cost and time; the status timeline; every tool call with its result and how it was allowed; commands and skills), and Markdown in the conversation | ✅ |
 | [06c](docs/steps/06c-slices.md) | Feature slices | No behaviour change: each feature owns its files (routes, flow, UI modules, CSS), so a new feature stops touching the same five files | ✅ |
 | [06d](docs/steps/06d-new-ticket-dialog.md) | New-ticket dialog | The page is the board; tickets are created in a dialog the New ticket button opens | ✅ |
 | [06e](docs/steps/06e-design.md) | Design pass | Apple-HIG styling; status pills and progress on cards; the decision pinned in the drawer; design tokens | ✅ |
 | [06f](docs/steps/06f-features.md) | Features plug in | No behaviour change: the core never names a feature; phases, statuses, permission rules, columns and hooks come from `src/features/*` | ✅ |
-| 06b | Evals | A small eval set to compare models and prompts | |
+| [06b](docs/steps/06b-evals.md) | Evals | `npm run eval`: the build runs on small tasks with tests it never sees, per model; pass rate, cost, turns and time. Unattended, so the agent's Bash runs in the SDK's sandbox | ✅ |
 | [07](docs/steps/07-context.md) | Context | Every session gets the repo's CLAUDE.md (with its @imports) and its skills, read at the commit the ticket started from, without the repo's settings; a skill can't grant tools that skip your approval | ✅ |
 | 07b | Issue tracker | Tickets from GitHub issues | |
 | 08 | Scale | 2–3 tickets at once; the agent's Bash runs in the step 03 sandbox instead of asking each time | |
@@ -45,6 +44,7 @@ npm install
 npm start                          # pick a repo in the UI: found under ~/Projects, or added from GitHub
 REPO_ROOTS=~/code,~/work npm start # look somewhere else
 # first start: open the http://localhost:3457/#token=… link it prints (once; your browser keeps it)
+npm run eval -- --models fast/low,balanced/medium --budget 1   # evals: real API calls, stops at $1 (step 06b)
 ```
 
 | Env var | Default | Meaning |
@@ -83,5 +83,6 @@ src/features/       one folder per feature, each with its phases, statuses, rout
 public/js/, css/    the board UI, split the same way into core/ and features/ (ES modules, no framework, no build;
                     marked and DOMPurify served from node_modules)
 test/               core/ and features/ again; test/lab.ts builds a lab with fakes for them
+evals/              npm run eval: tasks/<name>/ (repo/, hidden/ tests, task.json), the runner, results/
 templates/intent/   the built-in intent forms (Feature, Bug)
 ```

@@ -11,7 +11,8 @@
     "start": "node src/server.ts",
     "dev": "node --watch src/server.ts",
     "test": "node --test \"test/**/*.test.ts\"",
-    "check": "tsc"
+    "check": "tsc",
+    "eval": "node evals/run.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.341",

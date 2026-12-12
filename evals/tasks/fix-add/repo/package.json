@@ -1,0 +1,1 @@
+{ "name": "fix-add", "type": "module", "scripts": { "test": "node --test" } }

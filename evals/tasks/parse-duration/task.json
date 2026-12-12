@@ -1,0 +1,5 @@
+{
+  "title": "Parse durations",
+  "request": "Add parseDuration(text) in src/duration.js: it turns strings like \"1h30m\", \"45s\", \"2d\" or \"1h 5m 10s\" into milliseconds. Units: d, h, m, s, ms; spaces between parts are allowed; each unit at most once. Anything else (empty, unknown unit, a number without a unit, a negative number) throws an Error.",
+  "plan": "1. Create src/duration.js exporting parseDuration(text).\n2. Match parts with a regex of number+unit, check the whole string is consumed and no unit repeats, sum with a unit table.\n3. Throw Error on invalid input.\n4. Add tests for valid and invalid inputs."
+}

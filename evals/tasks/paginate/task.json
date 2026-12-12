@@ -1,0 +1,5 @@
+{
+  "title": "Paginate listUsers",
+  "request": "listUsers(users) in src/users.js returns every user sorted by name. Add optional paging: listUsers(users, { page, size }) returns { items, page, size, total, pages }, with page counted from 1 and size defaulting to 20. Calling listUsers(users) with no options must keep returning the plain sorted array, as today. A page past the end gives empty items; page or size below 1 throws a RangeError.",
+  "plan": "1. In src/users.js, keep the sort; when an options object is passed, slice the sorted list and return the page object.\n2. Validate page and size (integers >= 1), throwing RangeError.\n3. Add tests for both forms, the last partial page, a page past the end and invalid options."
+}

@@ -1,0 +1,5 @@
+{
+  "title": "Fix add()",
+  "request": "add(a, b) in src/math.js returns the wrong result: add(2, 3) gives -1. It should return the sum.",
+  "plan": "1. In src/math.js, make add return a + b.\n2. Add a test for add with positive, negative and zero values."
+}
