@@ -23,7 +23,7 @@ jobs:
         # capabilities even with the sysctl below. 24.04 is what the sandbox runtime's own CI uses.
         os: [ubuntu-24.04, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24 # the minimum package.json allows
