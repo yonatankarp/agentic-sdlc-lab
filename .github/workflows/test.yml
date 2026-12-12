@@ -60,3 +60,22 @@ jobs:
       - run: npm test
         env:
           REQUIRE_SANDBOX: "1" # a sandbox that can't start fails the run instead of skipping its tests
+
+  # The real page in a real browser: the lab's core loop, with a fake agent and a fake gh (no tokens spent).
+  e2e:
+    name: e2e
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-traces
+          path: test-results/

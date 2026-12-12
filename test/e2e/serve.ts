@@ -1,0 +1,62 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { startServer } from "../../src/app.ts";
+import type { Gh } from "../../src/core/git.ts";
+import type { QueryFn } from "../../src/core/runner.ts";
+
+// The lab for the end-to-end tests: the real server and page, with a fake agent, a fake gh and checks that pass.
+// One repo whose origin reads as GitHub (pushes land in a local bare repo), so tickets ship as pull requests.
+// What gh was asked goes to gh-calls.jsonl, for the tests to read. Started by playwright.config.ts.
+
+const dir = process.env.E2E_DIR!;
+fs.rmSync(dir, { recursive: true, force: true });
+const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=e2e", "-c", "user.email=e2e@example.invalid", ...args], { cwd, stdio: "pipe" });
+const repo = path.join(dir, "repos", "demo");
+fs.mkdirSync(repo, { recursive: true });
+git(dir, "init", "-q", "--bare", "-b", "main", "github.git");
+git(repo, "init", "-q", "-b", "main");
+fs.writeFileSync(path.join(repo, "math.js"), "export const add = (a, b) => a - b;\n");
+git(repo, "add", "-A");
+git(repo, "commit", "-qm", "init");
+git(repo, "remote", "add", "origin", "https://github.com/octo/demo.git");
+git(repo, "config", `url.${path.join(dir, "github.git")}.insteadOf`, "https://github.com/octo/demo.git");
+git(repo, "push", "-q", "origin", "main");
+
+const result = (structured: unknown) => ({ type: "result", subtype: "success", result: "ok", structured_output: structured, total_cost_usd: 0.01, num_turns: 1, session_id: "e2e" });
+
+/** The agent: answers each phase by its output schema; the build fixes add(). */
+const query: QueryFn = ({ options }) => (async function* () {
+  const props = (options.outputFormat as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties ?? {};
+  if ("spec" in props) yield result({ spec: "## Problem\nadd() subtracts.\n\n## Acceptance criteria\nAC1: add(2, 3) is 5." }) as never;
+  else if ("plan" in props) yield result({ plan: "## Steps\n1. Use + in add().", checkCommand: "" }) as never;
+  else if ("findings" in props) yield result({ summary: "Matches the plan.", findings: [] }) as never;
+  else {
+    fs.writeFileSync(path.join(options.cwd!, "math.js"), "export const add = (a, b) => a + b;\n");
+    yield result(undefined) as never;
+  }
+})();
+
+const ISSUE = {
+  number: 5, title: "Fix: add() subtracts", url: "https://github.com/octo/demo/issues/5", author: { login: "ana" }, labels: [],
+  body: "### What happens\n\nadd(2, 3) returns -1.\n\n### What should happen\n\nadd(2, 3) returns 5.\n\n### Steps to reproduce\n\n_No response_\n\n### How often\n\nAlways",
+  comments: [{ author: { login: "octo" }, authorAssociation: "OWNER", body: "Keep the signature." }],
+};
+
+const gh: Gh = async (args) => {
+  fs.appendFileSync(path.join(dir, "gh-calls.jsonl"), `${JSON.stringify(args)}\n`);
+  const [cmd, sub] = args;
+  if (cmd === "issue" && sub === "list") return JSON.stringify([ISSUE]);
+  if (cmd === "issue" && sub === "view") return JSON.stringify(ISSUE);
+  if (cmd === "pr" && sub === "create") return "https://github.com/octo/demo/pull/1\n";
+  if (cmd === "pr" && sub === "view") return "OPEN\n";
+  return ""; // comments, labels
+};
+
+const { token } = await startServer({
+  env: { ...process.env, DATA_DIR: path.join(dir, "data"), REPO_ROOTS: path.join(dir, "repos"), PORT: process.env.E2E_PORT, PR_POLL_MIN: "60" },
+  query,
+  gh,
+  runCheck: async () => ({ exitCode: 0, output: "ok", timedOut: false, durationMs: 1 }),
+});
+fs.writeFileSync(path.join(dir, "token"), token!);

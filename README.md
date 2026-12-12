@@ -67,6 +67,7 @@ npm run eval -- --models fast/low,balanced/medium --budget 1   # evals: real API
 
 ```bash
 npm test       # unit tests (fake agent, no tokens spent)
+npm run e2e    # end-to-end: the real server and page in Chromium, fake agent and gh (once: npx playwright install chromium)
 npm run check  # type-check
 ```
 
@@ -78,11 +79,13 @@ src/core/           runs tickets and knows no feature: runner (queue, SDK sessio
                     feature contract, the core's statuses, store, models, permissions, web routes
 src/features/       one folder per feature, each with its phases, statuses, routes, columns and hooks:
                     context (the repo's CLAUDE.md and skills), gates (spec, plan), checks (sandbox), review,
-                    artifacts (audit trail), ship, debug, tickets (create, repos, intent forms)
+                    artifacts (audit trail), ship, debug, tickets (create, repos, intent forms), issues
+src/app.ts          the composition root (every feature, the routes); src/server.ts starts it with the real agent
                     (the core names no feature; a feature names only the core and itself: test/core/architecture.test.ts)
 public/js/, css/    the board UI, split the same way into core/ and features/ (ES modules, no framework, no build;
                     marked and DOMPurify served from node_modules)
-test/               core/ and features/ again; test/lab.ts builds a lab with fakes for them
+test/               core/ and features/ again; test/lab.ts builds a lab with fakes for them;
+                    e2e/: the real server (src/app.ts, fake agent and gh) driven in Chromium by Playwright
 evals/              npm run eval: tasks/<name>/ (repo/, hidden/ tests, task.json), the runner, results/
 templates/intent/   the built-in intent forms (Feature, Bug)
 ```

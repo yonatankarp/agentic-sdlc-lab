@@ -95,7 +95,7 @@ A feature that needs a table brings `migrations`: SQL statements, run once each,
 
 ## What a new feature still touches
 
-- `src/server.ts`: one line in `features` (and its settings, if it has any);
+- `src/app.ts` (it was `src/server.ts` before the end-to-end tests): one line in `features` (and its settings, if it has any);
 - `public/js/main.js`: one `import` if it has UI. Its stylesheet and its markup (the Spec first box, the Changes section) come from its own JS file now, not `index.html`.
 
 `index.html` is the page's shell: the header, the drawer frame and the new-ticket dialog's frame. The dialog is shared by three owners: tickets fills the form, the core renders the model picker into it, and gates adds Spec first. A new feature doesn't touch the shell. A change to the dialog's fixed fields (repo, title) still does.
