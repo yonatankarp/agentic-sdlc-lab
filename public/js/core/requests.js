@@ -5,8 +5,9 @@ import { registerItem } from "./drawer.js";
 
 function renderRequest(it) {
   const { tool, input, state: reqState } = it.meta;
-  const box = el("div", { className: "item request" });
   const isQuestion = tool === "AskUserQuestion";
+  // A question is the agent asking, not a warning; only a command waiting for approval gets the warning colour.
+  const box = el("div", { className: `item request${isQuestion ? " question" : ""}${reqState === "pending" ? " pending" : ""}` });
   box.append(el("strong", {}, isQuestion ? "Question" : `Approve ${tool}?`), ` (${reqState})\n`);
   if (it.meta.why) box.append(`${it.meta.why}.\n`);
 
