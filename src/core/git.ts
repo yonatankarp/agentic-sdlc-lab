@@ -1,3 +1,4 @@
+import { PRODUCT_SLUG } from "./product.ts";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import path from "node:path";
@@ -7,8 +8,8 @@ import path from "node:path";
 export const GIT = [
   "-c", "core.fsmonitor=false",
   "-c", "commit.gpgsign=false",
-  "-c", "user.name=agentic-sdlc-lab",
-  "-c", "user.email=agentic-sdlc-lab@localhost",
+  "-c", `user.name=${PRODUCT_SLUG}`,
+  "-c", `user.email=${PRODUCT_SLUG}@localhost`,
 ];
 
 /**

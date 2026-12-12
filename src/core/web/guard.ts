@@ -38,7 +38,7 @@ export function loadOrCreateTokenHash(file: string): { hash: Buffer; token?: str
  * EventSource can't set headers, so the event stream alone may pass it as ?token=.
  */
 export function hasApiToken(headers: IncomingHttpHeaders, url: URL, hash: Buffer): boolean {
-  const header = headers["x-lab-token"];
+  const header = headers["x-sdlcopilot-token"];
   const given = typeof header === "string" ? header : url.pathname === "/api/events" ? url.searchParams.get("token") : null;
   return !!given && timingSafeEqual(sha256(given), hash); // both 32 bytes, whatever was sent
 }

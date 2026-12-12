@@ -179,6 +179,7 @@ test("Ship on a local repo merges into the branch it started from, only into a c
   assert.equal(s.store.getTicket("t-1")!.status, "merged");
   assert.match(fs.readFileSync(path.join(s.repo, "math.js"), "utf8"), /a \+ b/);
   assert.match(git(s.repo, "log", "-1", "--format=%s"), /^Merge agent\/.*: Fix add$/);
+  assert.match(git(s.repo, "log", "-5", "--format=%B"), /Written by agents in SDLCopilot \(ticket /);
   assert.ok(!fs.existsSync(s.worktree));
   assert.ok(!fs.existsSync(s.marker), "post-merge didn't run, though the merge brought .githooks into your checkout");
   await assert.rejects(s.shipper.ship("t-1"), /A merged ticket can't ship/);
@@ -212,11 +213,12 @@ test("a ticket from an issue: the PR closes it, and the issue hears when the tic
   await s.settled();
   assert.equal(s.store.getTicket("t-1")!.status, "pr_open");
   const create = s.calls.find((c) => c[1] === "create")!;
-  assert.match(create[create.indexOf("--body") + 1], /^Closes octo\/repo#12\n\n---\nOpened by agentic-sdlc-lab/, "the issue, not the request quoting it");
+  assert.match(create[create.indexOf("--body") + 1], /^Closes octo\/repo#12\n\n---\nOpened by SDLCopilot/, "the issue, not the request quoting it");
   await new Promise((r) => setImmediate(r));
   const comments = s.calls.filter((c) => c[0] === "issue" && c[1] === "comment");
   assert.deepEqual(comments.map((c) => c.slice(2, 5)), [["12", "-R", "octo/repo"], ["12", "-R", "octo/repo"]]);
-  assert.match(comments[0][6], /An agent started on this issue .*ticket `t-1`/);
+  assert.match(comments[0][6], /An agent started on this issue in SDLCopilot \(ticket `t-1`/);
+  assert.ok(s.calls.some((c) => c[0] === "label" && c[1] === "create" && c.includes("Set by SDLCopilot")), "labels are described as set by SDLCopilot");
   assert.equal(comments[1][6], "Pull request: https://github.com/octo/repo/pull/7");
   // The label followed the ticket: done (shipping), shipping, PR open; created once each, the old one removed.
   const edits = s.calls.filter((c) => c[1] === "edit").map((c) => c.slice(5).join(" "));

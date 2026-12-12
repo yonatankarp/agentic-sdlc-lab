@@ -18,7 +18,7 @@ test("other websites and DNS rebinding are blocked", () => {
 });
 
 test("the token is made once, only its hash is saved, and the API needs it", () => {
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "lab-token-")), "token-hash");
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "sdlcopilot-token-")), "token-hash");
   const first = loadOrCreateTokenHash(file);
   const token = first.token!;
   assert.ok(token.length >= 43, "32 random bytes");
@@ -32,13 +32,14 @@ test("the token is made once, only its hash is saved, and the API needs it", () 
 
   const url = (p: string) => new URL(p, "http://localhost");
   const ok = (headers: Record<string, string>, p: string) => hasApiToken(headers, url(p), again.hash);
-  assert.ok(ok({ "x-lab-token": token }, "/api/tickets"), "header");
+  assert.ok(ok({ "x-sdlcopilot-token": token }, "/api/tickets"), "header");
   assert.ok(ok({}, `/api/events?token=${token}`), "query, event stream only");
   assert.ok(!ok({}, `/api/tickets?token=${token}`), "query on other routes");
   assert.ok(!ok({}, "/api/tickets"), "missing");
-  assert.ok(!ok({ "x-lab-token": "" }, "/api/tickets"), "empty");
-  assert.ok(!ok({ "x-lab-token": token.slice(0, -1) + (token.endsWith("A") ? "B" : "A") }, "/api/tickets"), "one char off");
-  assert.ok(!ok({ "x-lab-token": fs.readFileSync(file, "utf8").trim() }, "/api/tickets"), "the hash itself is not a token");
+  assert.ok(!ok({ "x-lab-token": token }, "/api/tickets"), "the old header is not accepted");
+  assert.ok(!ok({ "x-sdlcopilot-token": "" }, "/api/tickets"), "empty");
+  assert.ok(!ok({ "x-sdlcopilot-token": token.slice(0, -1) + (token.endsWith("A") ? "B" : "A") }, "/api/tickets"), "one char off");
+  assert.ok(!ok({ "x-sdlcopilot-token": fs.readFileSync(file, "utf8").trim() }, "/api/tickets"), "the hash itself is not a token");
 
   fs.writeFileSync(file, "garbage");
   assert.throws(() => loadOrCreateTokenHash(file), /delete it/);

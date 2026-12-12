@@ -25,7 +25,7 @@ export const TOKEN = localStorage.getItem("token") ?? "";
 export async function api(method, url, body) {
   const res = await fetch(url, {
     method,
-    headers: { "X-Lab-Token": TOKEN, ...(body ? { "Content-Type": "application/json" } : {}) },
+    headers: { "X-SDLCopilot-Token": TOKEN, ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));

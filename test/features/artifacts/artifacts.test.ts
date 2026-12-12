@@ -69,7 +69,7 @@ test("intent, plan, verification and approvals are rendered from the database an
   assert.match(approvals, /\| Bash \| `npm install` \| denied \|/);
   assert.match(approvals, /\| Bash \| `node --test` \| approved \|/);
 
-  assert.equal(git(worktree, "log", "-1", "--format=%an <%ae>|%s"), "agentic-sdlc-lab <agentic-sdlc-lab@localhost>|agentic-lab: done (t-mxir07j1-650a)");
+  assert.equal(git(worktree, "log", "-1", "--format=%an <%ae>|%s"), "sdlcopilot <sdlcopilot@localhost>|sdlcopilot: done (t-mxir07j1-650a)");
   assert.equal(git(worktree, "status", "--porcelain"), "", "everything recorded is committed");
 });
 
@@ -96,7 +96,7 @@ test("nothing new: no commit; a tampered file is restored, and the history shows
   git(worktree, "-c", "user.name=agent", "-c", "user.email=a@example.invalid", "commit", "-qam", "tidy docs"); // an approved Bash could do this
   assert.equal(record("t-mxir07j1-650a", "done"), true);
   assert.match(read(dir, "plan.md"), /Fix add\./);
-  assert.equal(git(worktree, "log", "--format=%an|%s", "-3"), "agentic-sdlc-lab|agentic-lab: done (t-mxir07j1-650a)\nagent|tidy docs\nagentic-sdlc-lab|agentic-lab: plan approved (t-mxir07j1-650a)");
+  assert.equal(git(worktree, "log", "--format=%an|%s", "-3"), "sdlcopilot|sdlcopilot: done (t-mxir07j1-650a)\nagent|tidy docs\nsdlcopilot|sdlcopilot: plan approved (t-mxir07j1-650a)");
 });
 
 test("the server's commit runs no hooks, even ones the agent could write", () => {

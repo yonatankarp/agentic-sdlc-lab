@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "../../core/product.ts";
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -298,7 +299,7 @@ function writeGradleProxyAuth(gradleHome: string): void {
   if (!token) return;
   fs.mkdirSync(gradleHome, { recursive: true });
   const props = ["http", "https"].flatMap((p) => [`systemProp.${p}.proxyUser=srt.gradle`, `systemProp.${p}.proxyPassword=${token}`]);
-  fs.writeFileSync(path.join(gradleHome, "gradle.properties"), `# Written by the lab at startup: the check sandbox's proxy login.\n${props.join("\n")}\n`);
+  fs.writeFileSync(path.join(gradleHome, "gradle.properties"), `# Written by ${PRODUCT_NAME} at startup: the check sandbox's proxy login.\n${props.join("\n")}\n`);
 }
 
 const isWithin = (p: string, root: string) => {

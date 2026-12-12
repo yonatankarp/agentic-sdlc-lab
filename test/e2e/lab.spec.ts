@@ -5,7 +5,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
 // The core loop through the real page: a ticket made in the dialog goes spec → plan → build → review → PR.
-const dir = path.join(os.tmpdir(), "agentic-sdlc-lab-e2e-lab"); // playwright.config.ts
+const dir = path.join(os.tmpdir(), "sdlcopilot-e2e-lab"); // playwright.config.ts
 const ghCalls = (): string[][] => fs.readFileSync(path.join(dir, "gh-calls.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 
 async function openDialog(page: Page) {
@@ -24,6 +24,12 @@ async function openDialog(page: Page) {
 const card = (page: Page, title: string) => page.locator(".card", { hasText: title });
 // The tests share one board: a title of its own per run finds this run's card.
 const unique = (title: string) => `${title} ${Math.random().toString(36).slice(2, 7)}`;
+
+test("the page is titled SDLCopilot", async ({ page }) => {
+  await page.goto(`/#token=${fs.readFileSync(path.join(dir, "token"), "utf8")}`);
+  await expect(page).toHaveTitle("SDLCopilot");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("SDLCopilot");
+});
 
 test("Blank, spec first: approve the spec and the plan, the ticket ends as an open PR; its change, its record, a follow-up", async ({ page }) => {
   const title = unique("Fix add from Blank");

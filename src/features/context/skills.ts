@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "../../core/product.ts";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -56,6 +57,6 @@ export function buildSkills(worktree: string, commit: string, dir: string): stri
   }
   if (!names.length) return fs.rmSync(dir, { recursive: true, force: true }), [];
   fs.mkdirSync(path.join(dir, ".claude-plugin"), { recursive: true });
-  fs.writeFileSync(path.join(dir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: PLUGIN, description: "The ticket's repository's skills, copied by agentic-sdlc-lab" }));
+  fs.writeFileSync(path.join(dir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: PLUGIN, description: `The ticket's repository's skills, copied by ${PRODUCT_NAME}` }));
   return names;
 }

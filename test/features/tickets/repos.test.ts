@@ -48,7 +48,7 @@ test("resolveRepo: only repos in the roots, the clones or TARGET_REPO, with a co
   const ok = newRepo(path.join(root, "projects", "ok"));
   assert.equal(resolveRepo(path.join(root, "projects", "x", "..", "ok"), s), ok);
   assert.equal(resolveRepo(s.extra[0], s), s.extra[0], "TARGET_REPO, even outside the roots");
-  assert.throws(() => resolveRepo(newRepo(path.join(elsewhere, "other")), s), /outside the folders the lab may use/);
+  assert.throws(() => resolveRepo(newRepo(path.join(elsewhere, "other")), s), /outside the folders SDLCopilot may use/);
   assert.throws(() => resolveRepo(os.homedir(), s), /outside/);
   fs.mkdirSync(path.join(root, "projects", "plain"));
   assert.throws(() => resolveRepo(path.join(root, "projects", "plain"), s), /not a git repository/);

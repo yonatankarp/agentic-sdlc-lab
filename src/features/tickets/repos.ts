@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "../../core/product.ts";
 import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -77,7 +78,7 @@ export function resolveRepo(input: unknown, s: RepoSettings): string {
     throw new Error(`There is no folder ${input}`);
   }
   const allowed = s.extra.includes(real) || [...s.roots, s.clones].some((r) => fs.existsSync(r) && isInside(real, fs.realpathSync.native(r)));
-  if (!allowed) throw new Error(`${real} is outside the folders the lab may use (REPO_ROOTS, or a GitHub repo added here)`);
+  if (!allowed) throw new Error(`${real} is outside the folders ${PRODUCT_NAME} may use (REPO_ROOTS, or a GitHub repo added here)`);
   if (!fs.existsSync(path.join(real, ".git"))) throw new Error(`${real} is not a git repository`);
   try {
     execFileSync("git", ["rev-parse", "--verify", "HEAD"], { cwd: real, stdio: "ignore" });

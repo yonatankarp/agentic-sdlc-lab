@@ -1,3 +1,4 @@
+import { PRODUCT_NAME, PRODUCT_SLUG } from "./core/product.ts";
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
@@ -29,6 +30,11 @@ import { hasApiToken, isAllowedRequest, loadOrCreateTokenHash } from "./core/web
 import type { Gh } from "./core/git.ts";
 import { assertGitRepo, baseCommit, reviewDiff } from "./core/worktree.ts";
 
+/** Where the data lives when DATA_DIR is not set. */
+export function defaultDataDir(home: string = os.homedir()): string {
+  return path.join(home, `.${PRODUCT_SLUG}`);
+}
+
 export interface AppDeps {
   env: NodeJS.ProcessEnv;
   /** The agent: the SDK's query, or a fake (the end-to-end tests). */
@@ -55,7 +61,7 @@ export async function startServer({ env, query, gh, runCheck }: AppDeps) {
       throw new Error(`TARGET_REPO: ${(e as NodeJS.ErrnoException).code === "ENOENT" ? `there is no folder ${env.TARGET_REPO}` : (e as Error).message}`);
     }
   }
-  const dataDir = env.DATA_DIR ?? path.join(os.homedir(), ".agentic-sdlc-lab");
+  const dataDir = env.DATA_DIR ?? defaultDataDir();
   const repos: RepoSettings = { roots: repoRoots(env.REPO_ROOTS), clones: path.join(dataDir, "repos"), extra: targetRepo ? [targetRepo] : [] };
   const worktreeRoot = path.join(dataDir, "worktrees");
   fs.mkdirSync(worktreeRoot, { recursive: true });
@@ -133,7 +139,7 @@ export async function startServer({ env, query, gh, runCheck }: AppDeps) {
   if (newToken) {
     // After #, which browsers never send to a server. Printed once: only its hash is on disk.
     const link = `http://localhost:${PORT}/#token=${newToken}`;
-    console.log(`Agentic SDLC lab: open this link once, your browser keeps the token:`);
+    console.log(`${PRODUCT_NAME}: open this link once, your browser keeps the token:`);
     console.log(`  ${link}`);
     // execFile passes the link as one argument, no shell (on macOS and Linux): nothing in it is parsed as shell syntax.
     // Each OS's own "open with the default app". On Windows, start is a cmd builtin ("" is the window title);
@@ -141,7 +147,7 @@ export async function startServer({ env, query, gh, runCheck }: AppDeps) {
     const [opener, ...args] = ({ darwin: ["open"], win32: ["cmd", "/c", "start", '""'] } as Record<string, string[]>)[process.platform] ?? ["xdg-open"];
     if (env.OPEN_BROWSER === "1") execFile(opener, [...args, link], (err) => err && console.error(`Could not open the browser: ${err.message}`));
   } else {
-    console.log(`Agentic SDLC lab on http://localhost:${PORT} (lost the token? delete ${tokenFile} and restart)`);
+    console.log(`${PRODUCT_NAME} on http://localhost:${PORT} (lost the token? delete ${tokenFile} and restart)`);
   }
   console.log(`Repos: ${listRepos(repos).length} to choose from (in ${repos.roots.join(", ") || "no REPO_ROOTS folder"}, and GitHub clones)`);
   console.log(`Data: ${dataDir}${interrupted ? ` (${interrupted} unfinished ticket(s) marked interrupted)` : ""}`);

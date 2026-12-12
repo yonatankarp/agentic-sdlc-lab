@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "../../core/product.ts";
 import fs from "node:fs";
 import path from "node:path";
 import type { Core } from "../../core/feature.ts";
@@ -60,7 +61,7 @@ export function createShipper(deps: ShipDeps) {
     git("add", "-A");
     if (!git("diff", "--cached", "--name-only").trim()) return;
     const dir = trail(t);
-    git("commit", "--no-verify", "-m", `${t.title}\n\nWritten by agents in agentic-sdlc-lab (ticket ${t.id}).${dir ? ` Spec, plan, checks and review: ${dir}/` : ""}`);
+    git("commit", "--no-verify", "-m", `${t.title}\n\nWritten by agents in ${PRODUCT_NAME} (ticket ${t.id}).${dir ? ` Spec, plan, checks and review: ${dir}/` : ""}`);
   }
 
   function prBody(t: ShipTicket): string {
@@ -68,7 +69,7 @@ export function createShipper(deps: ShipDeps) {
     const closes = issues()?.prNote(t);
     const request = closes ?? (t.prompt.length > 4000 ? `${t.prompt.slice(0, 4000)}\n\n[cut]` : t.prompt);
     const dir = trail(t);
-    return `${request}\n\n---\nOpened by agentic-sdlc-lab, ticket \`${t.id}\`.${dir ? ` The spec, plan, checks and review are in \`${dir}/\` on this branch.` : ""}`;
+    return `${request}\n\n---\nOpened by ${PRODUCT_NAME}, ticket \`${t.id}\`.${dir ? ` The spec, plan, checks and review are in \`${dir}/\` on this branch.` : ""}`;
   }
 
   /** Commit, push (never forced), open the PR the first time. Fails into ship_failed with git's or gh's message. */

@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "../../core/product.ts";
 import type { FeatureFactory } from "../../core/feature.ts";
 import { type Gh, githubOrigin } from "../../core/git.ts";
 import { HttpError, type Route } from "../../core/http.ts";
@@ -68,7 +69,7 @@ export const issues = ({ gh, allowed }: IssueSettings): FeatureFactory => (core)
       if (current === next) return;
       try {
         if (next && !created.has(`${link.repo} ${next}`)) {
-          await gh(["label", "create", next, "-R", link.repo, "--color", LABEL_COLORS[next] ?? "ededed", "--description", "Set by agentic-sdlc-lab", "--force"], t.repo);
+          await gh(["label", "create", next, "-R", link.repo, "--color", LABEL_COLORS[next] ?? "ededed", "--description", `Set by ${PRODUCT_NAME}`, "--force"], t.repo);
           created.add(`${link.repo} ${next}`);
         }
         await gh(["issue", "edit", String(link.number), "-R", link.repo, ...(next ? ["--add-label", next] : []), ...(current ? ["--remove-label", current] : [])], t.repo);
@@ -128,7 +129,7 @@ export const issues = ({ gh, allowed }: IssueSettings): FeatureFactory => (core)
         const link: Link = { repo, number, url: `https://github.com/${repo}/issues/${number}` };
         store.db.prepare("INSERT OR REPLACE INTO ticket_issues (ticket_id, repo, number, url) VALUES (?, ?, ?, ?)").run(t.id, repo, number, link.url);
         relabel(t, t.status);
-        void comment(t, link, `An agent started on this issue in agentic-sdlc-lab (ticket \`${t.id}\`, branch \`${t.branch}\`). It will link its pull request here.`);
+        void comment(t, link, `An agent started on this issue in ${PRODUCT_NAME} (ticket \`${t.id}\`, branch \`${t.branch}\`). It will link its pull request here.`);
       },
       status: (t, s) => relabel(t, s),
     },

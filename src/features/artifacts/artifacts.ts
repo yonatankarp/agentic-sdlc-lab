@@ -1,3 +1,4 @@
+import { PRODUCT_SLUG } from "../../core/product.ts";
 import fs from "node:fs";
 import path from "node:path";
 import type { Item, Store, Ticket } from "../../core/store.ts";
@@ -76,6 +77,6 @@ export function recordArtifacts(store: Store, ticketId: string, milestone: strin
   git("add", "--", rel);
   if (!git("status", "--porcelain", "--", rel).trim()) return false;
   // With paths, commit takes only those: whatever else the agent changed or staged stays as it is.
-  git("commit", "--no-verify", "-m", `agentic-lab: ${milestone} (${t.id})`, "--", rel);
+  git("commit", "--no-verify", "-m", `${PRODUCT_SLUG}: ${milestone} (${t.id})`, "--", rel);
   return true;
 }

@@ -6,7 +6,7 @@ import { defineConfig } from "@playwright/test";
 // - "lab": a fake agent (no SDK), for the page's flows;
 // - "real-sdk": the real Agent SDK, tools, check sandbox and git; only the model is fake (test/e2e/fake-model.ts).
 const servers = { lab: 3499, "real-sdk": 3498 };
-const dirOf = (name: string) => path.join(os.tmpdir(), `agentic-sdlc-lab-e2e-${name}`);
+const dirOf = (name: string) => path.join(os.tmpdir(), `sdlcopilot-e2e-${name}`);
 
 export default defineConfig({
   testDir: "test/e2e",
