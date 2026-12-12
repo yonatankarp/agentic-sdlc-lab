@@ -13,6 +13,9 @@ import { startFakeModel } from "./fake-model.ts";
 // requests. What gh was asked goes to gh-calls.jsonl, for the tests to read. Started by playwright.config.ts.
 
 const dir = process.env.E2E_DIR!;
+// Nothing here may reach your GitHub. The lab's gh is the fake below; this makes any real gh the agent might run
+// (its Bash) fail its login instead of acting as you. Pushes go to the local bare repo (insteadOf, below).
+Object.assign(process.env, { GH_TOKEN: "e2e-no-access", GITHUB_TOKEN: "e2e-no-access" });
 fs.rmSync(dir, { recursive: true, force: true });
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=e2e", "-c", "user.email=e2e@example.invalid", ...args], { cwd, stdio: "pipe" });
 const repo = path.join(dir, "repos", "demo");
