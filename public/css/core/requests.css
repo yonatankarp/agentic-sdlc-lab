@@ -1,3 +1,7 @@
 /* The agent's requests and questions: when pending they are pinned (#decision). */
-.item.request { box-shadow: var(--shadow), inset 3px 0 0 var(--tone-attention); }
+/* A command waiting for approval: the warning colour. A question: the accent, like the spec and plan. Settled: plain. */
+.item.request { box-shadow: var(--shadow), inset 3px 0 0 var(--separator); }
+.item.request.pending { box-shadow: var(--shadow), inset 3px 0 0 var(--tone-attention); }
+.item.request.question { box-shadow: var(--shadow), inset 3px 0 0 var(--accent); }
+#decision .item.request.question { box-shadow: var(--shadow), 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent), inset 3px 0 0 var(--accent); }
 .item.request pre { padding: var(--space-2) var(--space-3); border-radius: var(--r-sm); background: var(--fill); }
