@@ -48,7 +48,8 @@ const query: QueryFn = ({ prompt, options }) => (async function* () {
     if (text.includes("[asks]")) {
       const run = await ask("Bash", { command: "touch built.txt" });
       if (run?.behavior === "allow") fs.writeFileSync(path.join(options.cwd!, "built.txt"), "");
-      const answer = await ask("AskUserQuestion", { questions: [{ question: "Which operator?", header: "Operator", multiSelect: false, options: [{ label: "+", description: "add" }, { label: "-", description: "subtract" }] }] });
+      const answer = await ask("AskUserQuestion", { questions: [{ question: "Which operator?", header: "Operator", multiSelect: false, options: [{ label: "+", description: "add" }, { label: "-", description: "subtract" }] },
+        { question: "Which files?", header: "Files", multiSelect: true, options: [{ label: "math.js", description: "" }, { label: "README.md", description: "" }, { label: "package.json", description: "" }] }] });
       fs.writeFileSync(path.join(options.cwd!, "answer.json"), JSON.stringify(answer));
     }
     if (text.includes("[also]")) fs.writeFileSync(path.join(options.cwd!, "sub.js"), "export const sub = (a, b) => a - b;\n");
