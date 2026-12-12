@@ -78,7 +78,8 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--a
 .pill {
   display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
   padding: 2px 8px; border-radius: var(--r-pill); font-size: var(--text-xs); font-weight: 600;
-  color: var(--tone); background: color-mix(in srgb, var(--tone) 14%, transparent);
+  /* The text leans toward the label colour: the tone alone on its own tint is under WCAG's 4.5:1 for small text. */
+  color: color-mix(in srgb, var(--tone) 75%, var(--label)); background: color-mix(in srgb, var(--tone) 14%, transparent);
 }
 .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .tone-neutral { --tone: var(--tone-neutral); } .tone-active { --tone: var(--tone-active); } .tone-attention { --tone: var(--tone-attention); }

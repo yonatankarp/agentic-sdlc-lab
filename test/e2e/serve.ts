@@ -25,14 +25,28 @@ git(repo, "push", "-q", "origin", "main");
 
 const result = (structured: unknown) => ({ type: "result", subtype: "success", result: "ok", structured_output: structured, total_cost_usd: 0.01, num_turns: 1, session_id: "e2e" });
 
-/** The agent: answers each phase by its output schema; the build fixes add(). */
-const query: QueryFn = ({ options }) => (async function* () {
+/**
+ * The agent: answers each phase by its output schema; the build fixes add(). Words in the request pick a test's path:
+ * "[asks]" makes the build ask to run a command and ask a question; a follow-up "[also]" adds a file; a spec
+ * revision (the feedback "Shorter, please") comes back shorter.
+ */
+const query: QueryFn = ({ prompt, options }) => (async function* () {
+  const text = String(prompt);
   const props = (options.outputFormat as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties ?? {};
-  if ("spec" in props) yield result({ spec: "## Problem\nadd() subtracts.\n\n## Acceptance criteria\nAC1: add(2, 3) is 5." }) as never;
-  else if ("plan" in props) yield result({ plan: "## Steps\n1. Use + in add().", checkCommand: "" }) as never;
+  if ("spec" in props) {
+    yield result({ spec: text.includes("Shorter, please") ? "## Problem\nadd() subtracts (revised)." : "## Problem\nadd() subtracts.\n\n## Acceptance criteria\nAC1: add(2, 3) is 5." }) as never;
+  } else if ("plan" in props) yield result({ plan: "## Steps\n1. Use + in add().", checkCommand: "" }) as never;
   else if ("findings" in props) yield result({ summary: "Matches the plan.", findings: [] }) as never;
   else {
-    fs.writeFileSync(path.join(options.cwd!, "math.js"), "export const add = (a, b) => a + b;\n");
+    const ask = (tool: string, input: Record<string, unknown>) => options.canUseTool!(tool, input, { signal: options.abortController!.signal } as never);
+    if (text.includes("[asks]")) {
+      const run = await ask("Bash", { command: "touch built.txt" });
+      if (run?.behavior === "allow") fs.writeFileSync(path.join(options.cwd!, "built.txt"), "");
+      const answer = await ask("AskUserQuestion", { questions: [{ question: "Which operator?", header: "Operator", multiSelect: false, options: [{ label: "+", description: "add" }, { label: "-", description: "subtract" }] }] });
+      fs.writeFileSync(path.join(options.cwd!, "answer.json"), JSON.stringify(answer));
+    }
+    if (text.includes("[also]")) fs.writeFileSync(path.join(options.cwd!, "sub.js"), "export const sub = (a, b) => a - b;\n");
+    else fs.writeFileSync(path.join(options.cwd!, "math.js"), "export const add = (a, b) => a + b;\n");
     yield result(undefined) as never;
   }
 })();
