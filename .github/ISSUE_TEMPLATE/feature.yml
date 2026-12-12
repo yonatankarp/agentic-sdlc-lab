@@ -1,0 +1,34 @@
+# The lab's built-in feature form (templates/intent/feature.yml), so issues filed here come in the structure the
+# new-ticket dialog fills in. Keep the two in step: test/features/issues/issues.test.ts checks it.
+name: Feature
+description: Something new, or a change in behavior
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: Who has it, and why it matters.
+      placeholder: Users can add numbers but not subtract them, so they do it by hand.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Proposed outcome
+      description: What should be true when this is done.
+  - type: textarea
+    id: affected
+    attributes:
+      label: Affected users and systems
+      description: Who and what this touches.
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Constraints
+      description: What must not change, limits, rules to follow.
+      placeholder: No new dependencies.
+  - type: textarea
+    id: questions
+    attributes:
+      label: Open questions
+      description: What you haven't decided yet. The spec stage will ask you about each one.

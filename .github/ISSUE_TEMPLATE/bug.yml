@@ -1,0 +1,44 @@
+# The lab's built-in bug form (templates/intent/bug.yml), so issues filed here come in the structure the
+# new-ticket dialog fills in. Keep the two in step: test/features/issues/issues.test.ts checks it.
+name: Bug
+description: Something doesn't work as it should
+title: "Fix: "
+body:
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happens
+      description: What goes wrong, and where.
+      placeholder: add(2, 3) returns -1.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should happen
+      placeholder: add(2, 3) returns 5.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run node -e "import('./math.js').then(m => console.log(m.add(2, 3)))"
+        2. See -1
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error output
+      description: Paste it as is; it's kept in a code block.
+      render: text
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: How often
+      options: [Always, Sometimes, Once]
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Constraints
+      description: What must not change while fixing it.

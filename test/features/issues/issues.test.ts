@@ -47,3 +47,25 @@ test("routes: only for repos the lab offers; a repo not on GitHub gets no picker
   assert.deepEqual(await route("/api/issues").handle(ctx("/api/issues", "/ok")), { github: null, issues: [] }, "/ok has no GitHub origin");
   await assert.rejects(async () => route("/api/issues/3").handle(ctx("/api/issues/3", "/elsewhere")), /one of the repos you can pick/);
 });
+
+test("an issue-form issue's sections; this repo's issue templates are the built-in forms", async () => {
+  const fs = await import("node:fs");
+  const { formSections } = await import("../../../src/features/issues/github.ts");
+  assert.equal(formSections("Plain text\n### not first"), null);
+  assert.deepEqual(formSections("### What happens\r\n\r\nadd() subtracts\n\n### Steps to reproduce\n\n_No response_\n\n### Checks\n\n- [X] Tested"), [
+    { label: "What happens", text: "add() subtracts" },
+    { label: "Steps to reproduce", text: "" },
+    { label: "Checks", text: "- [X] Tested" },
+  ]);
+  const body = (p: string) => fs.readFileSync(p, "utf8").split("\n").filter((l) => !l.startsWith("#")).join("\n");
+  for (const f of ["feature", "bug"]) assert.equal(body(`.github/ISSUE_TEMPLATE/${f}.yml`), body(`templates/intent/${f}.yml`), `${f}.yml differs`);
+});
+
+test("from a form: the appendix has the comments and where they came from, not the body", () => {
+  const i = { ...issue([{ author: "o", association: "OWNER", body: "Also cache it." }]), body: "### Problem\n\nSlow" };
+  const a = renderIssue("octo/repo", i, { body: false });
+  assert.match(a, /^From GitHub issue octo\/repo#12: Search is slow\n.*\n\nThe issue's comments below are quoted/);
+  assert.match(a, /Also cache it/);
+  assert.doesNotMatch(a, /<issue|Slow/);
+  assert.equal(renderIssue("octo/repo", issue(), { body: false }), "From GitHub issue octo/repo#12: Search is slow\nhttps://github.com/octo/repo/issues/12");
+});

@@ -35,10 +35,8 @@ pick.onchange = async () => {
   if (!pick.value) return;
   try {
     const issue = await api("GET", `/api/issues/${pick.value}?repo=${encodeURIComponent(f.repo.value)}`);
-    // The issue is free text: the Blank form, filled in.
-    [...$("pick").querySelectorAll("button")].find((b) => b.textContent === "Blank")?.click();
-    f.title.value = issue.title;
-    f.prompt.value = issue.request;
+    // Filed through an issue form: the matching intent form, filled in. Otherwise free text in Blank.
+    f.dispatchEvent(new CustomEvent("prefill", { detail: { title: issue.title, prompt: issue.request, sections: issue.sections, appendix: issue.appendix } }));
   } catch (err) {
     pick.value = "";
     report(err);
@@ -46,8 +44,8 @@ pick.onchange = async () => {
 };
 
 f.repo.addEventListener("change", load);
-// Another form is another request: the ticket is no longer that issue's (no comment, no Closes).
-$("pick").addEventListener("click", (e) => e.target.closest("button") && e.target.textContent !== "Blank" && (pick.value = ""));
+// Picking another form yourself is another request: the ticket is no longer that issue's (no comment, no Closes).
+$("pick").addEventListener("click", (e) => e.target.closest("button") && (pick.value = ""));
 $("new-open").addEventListener("click", load);
 
 // The drawer links the ticket's issue.

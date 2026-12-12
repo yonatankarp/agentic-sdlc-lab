@@ -2,7 +2,7 @@ import type { FeatureFactory } from "../../core/feature.ts";
 import { type Gh, githubOrigin } from "../../core/git.ts";
 import { HttpError, type Route } from "../../core/http.ts";
 import type { Ticket } from "../../core/store.ts";
-import { getIssue, listIssues, renderIssue } from "./github.ts";
+import { formSections, getIssue, listIssues, renderIssue } from "./github.ts";
 
 export interface IssueSettings {
   gh: Gh;
@@ -57,7 +57,13 @@ export const issues = ({ gh, allowed }: IssueSettings): FeatureFactory => (core)
         const repo = url.searchParams.get("repo") ?? "";
         const name = origin(repo);
         const issue = await getIssue(gh, name, Number(params[0]), repo);
-        return { number: issue.number, title: issue.title, url: issue.url, request: renderIssue(name, issue) };
+        // An issue filed through a form comes back as its sections, for the dialog to put into the matching form;
+        // then the comments go after the answers (appendix). Otherwise the whole issue is the request.
+        const sections = formSections(issue.body);
+        return {
+          number: issue.number, title: issue.title, url: issue.url,
+          request: renderIssue(name, issue), sections, appendix: sections && renderIssue(name, issue, { body: false }),
+        };
       },
     },
   ];
