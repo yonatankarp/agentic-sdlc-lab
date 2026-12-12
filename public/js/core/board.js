@@ -39,7 +39,9 @@ export function renderBoard() {
         el("div", { className: "meta" }, steps(t), `${repoName(t.repo)} · ${ago(t.createdAt)}`, el("span", { className: "cost" }, money(t.costUsd))),
       );
       card.onclick = () => select(t.id);
-      card.onkeydown = (e) => e.key === "Enter" && select(t.id);
+      card.onkeydown = (e) => {
+        if (e.key === "Enter") select(t.id); // a block body: returning false would cancel every other key (Tab)
+      };
       col.append(card);
     }
     if (!mine.length) col.append(el("div", { className: "empty" }, "Nothing here"));

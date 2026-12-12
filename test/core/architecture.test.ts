@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 // The rule of step 06f, checked on every import (like ArchUnit): the core names no feature, and a feature names
-// only the core and its own files. Only the composition roots (src/server.ts, public/js/main.js) list features.
+// only the core and its own files. Only the composition roots (src/app.ts, public/js/main.js) list features.
 
 const ROOT = path.join(import.meta.dirname, "..", "..");
 

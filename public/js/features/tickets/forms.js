@@ -106,7 +106,11 @@ $("new-open").onclick = () => {
   $("fields").querySelector("input, textarea, select")?.focus(); // the first thing you write, not ✕
 };
 $("new-close").onclick = () => dialog.close();
-dialog.onclick = (e) => e.target === dialog && dialog.close(); // a click on the backdrop (the form fills the dialog)
+// A click on the backdrop (the form fills the dialog). A block body: an on-handler that returns false cancels the
+// click, and every click inside the dialog would lose its default (Create ticket wouldn't submit).
+dialog.onclick = (e) => {
+  if (e.target === dialog) dialog.close();
+};
 
 $("new").onsubmit = async (e) => {
   e.preventDefault();
