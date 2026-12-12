@@ -24,6 +24,8 @@ export interface LabDeps {
   query: QueryFn;
   maxTurns: number;
   maxBudgetUsd: number;
+  /** How many runs may work at once (MAX_PARALLEL). Default 1. A run waiting for your answer doesn't count. */
+  maxParallel?: number;
   /** TIER_<PHASE>, MODEL_<TIER>: see models.ts. */
   env?: Record<string, string | undefined>;
   features?: FeatureFactory[];
@@ -42,16 +44,16 @@ const BUILD: PhaseDef = { name: "build", order: 30, tools: TOOLS, model: { tier:
 export type Lab = ReturnType<typeof createLab>;
 
 /**
- * The core: runs one ticket at a time (shortcut: serial queue, a later step adds a concurrency limit). It owns
+ * The core: runs up to maxParallel tickets at once, each in its own worktree; the rest wait in a queue. It owns
  * the SDK session, cost, items, statuses, your answers to permission requests, and cancel. Everything else (which
  * phases exist, what happens after a run, what you approve) comes from the features, which it never names.
  * Emits "ticket" (the ticket as the API shows it), "item" (Item) and "delta" ({ticketId, kind, text}) on `events`.
  */
 export function createLab(deps: LabDeps) {
-  const { store, events, query, maxTurns, maxBudgetUsd } = deps;
+  const { store, events, query, maxTurns, maxBudgetUsd, maxParallel = 1 } = deps;
   const queue: Job[] = [];
   const pending = new Map<string, Pending>();
-  let active: { ticketId: string; abort: AbortController; running: string } | null = null;
+  const active = new Map<string, { abort: AbortController; running: string }>();
 
   const statuses: Record<string, StatusInfo> = { ...CORE_STATUSES };
   const phases = new Map<string, PhaseDef>([["build", BUILD]]);
@@ -88,8 +90,16 @@ export function createLab(deps: LabDeps) {
     pump();
   }
 
+  // A run waiting for your answer doesn't hold a slot: it costs nothing until you answer.
+  // shortcut: when it resumes, more than maxParallel may work for a while; pause the queue instead if that matters.
+  const working = () => [...active.keys()].filter((id) => ![...pending.values()].some((p) => p.ticketId === id)).length;
   function pump(): void {
-    if (!active && queue.length) void run(queue.shift()!);
+    while (queue.length && working() < maxParallel) {
+      // One run per ticket: a follow-up queued while its ticket still runs waits for it.
+      const i = queue.findIndex((j) => !active.has(j.ticketId));
+      if (i < 0) return;
+      void run(queue.splice(i, 1)[0]);
+    }
   }
 
   const milestone = (ticketId: string, name: string) => hook("milestone", ticketId, name);
@@ -139,7 +149,8 @@ export function createLab(deps: LabDeps) {
   async function run(job: Job): Promise<void> {
     const ticket = store.getTicket(job.ticketId)!;
     const abort = new AbortController();
-    active = { ticketId: ticket.id, abort, running: "running" };
+    const slot = { abort, running: "running" };
+    active.set(ticket.id, slot);
     let gotResult = false;
     let success: SDKResultSuccess | null = null;
     let failure: string | null = null;
@@ -149,8 +160,8 @@ export function createLab(deps: LabDeps) {
       const phase = phases.get(job.phase ?? ticket.phase);
       if (!phase) throw new Error(`No installed feature runs the "${job.phase ?? ticket.phase}" phase`);
       const side = !!phase.ownSession;
-      active.running = phase.running ?? "running";
-      setStatus(ticket.id, active.running);
+      slot.running = phase.running ?? "running";
+      setStatus(ticket.id, slot.running);
       let sessionId = ticket.sessionId;
       const fresh = side || !(job.resume && ticket.sessionId);
       // The SDK reports cost per session. A new session starts from what the ticket has spent so far.
@@ -177,6 +188,8 @@ export function createLab(deps: LabDeps) {
           tools: [...new Set([...phase.tools, ...adds.flatMap((a) => a.tools ?? [])])],
           ...(instructions && { systemPrompt: instructions }),
           ...(skills.length && { skills, plugins: adds.flatMap((a) => a.plugins ?? []) }),
+          // Bash in a sandbox: what it may do runs without asking; a command that leaves it still asks you.
+          ...(adds.find((a) => a.sandbox) && { sandbox: adds.find((a) => a.sandbox)!.sandbox }),
           permissionMode: "default",
           // No user/project settings: their allow-rules would be checked before canUseTool and skip our gate.
           settingSources: [],
@@ -237,7 +250,7 @@ export function createLab(deps: LabDeps) {
       // After an error result the SDK also throws; the result item already says what went wrong.
       if (!gotResult) failure = err instanceof Error ? err.message : String(err);
     } finally {
-      active = null;
+      active.delete(ticket.id);
       for (const p of pending.values()) {
         if (p.ticketId === ticket.id) p.settle({ behavior: "deny", message: "The run ended." }, "expired");
       }
@@ -260,6 +273,7 @@ export function createLab(deps: LabDeps) {
     const text = why ? `${why}. ${describe(tool, input)}` : describe(tool, input);
     const request = addItem(ticketId, { kind: "request", text, meta: { tool, input, state: "pending", ...(why && { why }) } }, id);
     setStatus(ticketId, "needs_input");
+    queueMicrotask(pump); // its slot is free while it waits (after pending has it)
 
     return new Promise((resolve) => {
       const onAbort = () => settle({ behavior: "deny", message: "The run was cancelled." }, "expired");
@@ -268,7 +282,8 @@ export function createLab(deps: LabDeps) {
         signal.removeEventListener("abort", onAbort);
         addItem(ticketId, { kind: "request", text: request.text, meta: { ...request.meta, ...extra, state } }, id);
         const stillWaiting = [...pending.values()].some((p) => p.ticketId === ticketId);
-        if (active?.ticketId === ticketId && !signal.aborted && !stillWaiting) setStatus(ticketId, active.running);
+        const slot = active.get(ticketId);
+        if (slot && !signal.aborted && !stillWaiting) setStatus(ticketId, slot.running);
         resolve(result);
       }
       pending.set(id, { ticketId, tool, input, settle });
@@ -306,8 +321,8 @@ export function createLab(deps: LabDeps) {
       hook("settled", ticketId, "cancelled");
       return true;
     }
-    if (active?.ticketId === ticketId) {
-      active.abort.abort();
+    if (active.has(ticketId)) {
+      active.get(ticketId)!.abort.abort();
       return true;
     }
     const i = queue.findIndex((j) => j.ticketId === ticketId);

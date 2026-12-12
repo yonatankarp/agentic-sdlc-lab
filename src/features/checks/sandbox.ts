@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { SandboxManager, VENDORED_SRT_WIN_EXE, type SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
+import type { Options } from "@anthropic-ai/claude-agent-sdk";
 
 export interface CheckResult {
   exitCode: number | null;
@@ -186,6 +187,24 @@ const INSTALL_HINT =
     // Without the profile grant: our policy denies your home anyway, and the grant would make it readable.
     win32: "On Windows, once per machine (one admin prompt): npx @anthropic-ai/sandbox-runtime windows-install --allow-loopback --skip-profile-grant",
   } as Record<string, string>)[process.platform] ?? "";
+
+/**
+ * The sandbox the agent's Bash runs in (the SDK's, built on the same runtime as the checks'). A command it allows
+ * runs without asking: writes only in the worktree (minus readOnly files), reads the worktree, `readable` (the
+ * repo's git data) and your toolchains but nothing else in your home, and reaches only allowedDomains.
+ * unsandboxed: a command that needs more may ask to leave it (and then asks you); false: it simply fails.
+ */
+export function agentSandbox(o: { cwd: string; allowedDomains: string[]; env: NodeJS.ProcessEnv; home: string; readable?: string[]; readOnly?: string[]; unsandboxed: boolean }): Options["sandbox"] {
+  return {
+    enabled: true,
+    failIfUnavailable: true, // no sandbox on this machine: the run fails instead of running commands unsandboxed
+    autoAllowBashIfSandboxed: true,
+    allowUnsandboxedCommands: o.unsandboxed,
+    network: { strictAllowlist: true, allowedDomains: o.allowedDomains },
+    filesystem: { denyRead: [o.home], allowRead: [o.cwd, ...(o.readable ?? []), ...toolchainDirs(o.env, o.home)], denyWrite: o.readOnly ?? [] },
+    credentials: { preset: "standard" },
+  };
+}
 
 /** The top folder in your home of each PATH entry (and JAVA_HOME): ~/.sdkman/candidates/java/current/bin → ~/.sdkman. */
 export function toolchainDirs(env: NodeJS.ProcessEnv, home: string): string[] {

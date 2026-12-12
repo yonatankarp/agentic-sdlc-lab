@@ -31,7 +31,7 @@ The lessons in [`docs/lessons/`](docs/lessons/) walk through the code line by li
 | [06b](docs/steps/06b-evals.md) | Evals | `npm run eval`: the build runs on small tasks with tests it never sees, per model; pass rate, cost, turns and time. Unattended, so the agent's Bash runs in the SDK's sandbox | ✅ |
 | [07](docs/steps/07-context.md) | Context | Every session gets the repo's CLAUDE.md (with its @imports) and its skills, read at the commit the ticket started from, without the repo's settings; a skill can't grant tools that skip your approval | ✅ |
 | [07b](docs/steps/07b-issues.md) | Issue tracker | For a repo on GitHub, the new-ticket dialog starts a ticket from an open issue: its body and the comments of people with write access, read by the server with gh. The lab comments on the issue and the PR closes it | ✅ |
-| 08 | Scale | 2–3 tickets at once; the agent's Bash runs in the step 03 sandbox instead of asking each time | |
+| [08](docs/steps/08-scale.md) | Scale | Up to 3 tickets at once (`MAX_PARALLEL`); the agent's Bash runs in the step 03 sandbox without asking (leaving it still asks); the board has a swimlane per repo | ✅ |
 
 The roadmap follows Anthropic's [AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook) where it fits a single-user tool: intent → spec → plan → build → verify → review → ship, each stage leaving a committed artifact the next one reads. Production monitoring is out of scope.
 
@@ -56,13 +56,14 @@ npm run eval -- --models fast/low,balanced/medium --budget 1   # evals: real API
 | `OPEN_BROWSER` | (off) | `1`: on the first start, open the token link in your default browser |
 | `MAX_TURNS` | `30` | Per run (planning, each revision and the build are separate runs) |
 | `MAX_BUDGET_USD` | `1` | Per run; the SDK stops the agent past this |
-| `VERIFY_ALLOWED_DOMAINS` | (none) | Comma-separated hosts checks may reach (e.g. `registry.npmjs.org,repo.maven.apache.org`); none means no network. See the step 03 doc for Gradle's list |
+| `MAX_PARALLEL` | `3` | Tickets whose agent runs at once; a ticket waiting for you doesn't count |
+| `VERIFY_ALLOWED_DOMAINS` | (none) | Comma-separated hosts checks, and the agent's sandboxed Bash, may reach (e.g. `registry.npmjs.org,repo.maven.apache.org`); none means no network. See the step 03 doc for Gradle's list |
 | `CHECK_TIMEOUT_MIN` | `15` | Per check run |
 | `MAX_FIX_ROUNDS` | `3` | Fix runs after failing checks, before the ticket waits for you; the last one runs on the plan's model |
 | `TIER_SPEC`, `TIER_PLAN`, `TIER_BUILD`, `TIER_REVIEW` | `strong:high`, `strong:high`, `balanced:medium`, `strong:high` | Default `tier:effort` per phase (tiers: strong, balanced, fast; effort: low, medium, high, xhigh, max). A ticket can override them in the form |
 | `PR_POLL_MIN` | `3` | Minutes between checks for merged or closed pull requests (their worktrees are removed) |
 | `MAX_REVIEW_ROUNDS` | `2` | Fix runs after a review with blocking findings, before the ticket waits for you |
-| `TEST_PATTERNS` | (built in) | Comma-separated regular expressions for test files, matched against the path in the repo; a fix run that changes one asks you |
+| `TEST_PATTERNS` | (built in) | Comma-separated regular expressions for test files, matched against the path in the repo; a fix run that changes one asks you (its sandboxed Bash can't write them) |
 | `MODEL_STRONG`, `MODEL_BALANCED`, `MODEL_FAST` | `opus`, `sonnet`, `haiku` | The model each tier runs on: an alias or a full model id |
 
 ```bash

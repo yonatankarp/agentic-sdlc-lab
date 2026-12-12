@@ -48,7 +48,8 @@ const query: QueryFn = ({ prompt, options }) => (async function* () {
   else {
     const ask = (tool: string, input: Record<string, unknown>) => options.canUseTool!(tool, input, { signal: options.abortController!.signal } as never);
     if (text.includes("[asks]")) {
-      const run = await ask("Bash", { command: "touch built.txt" });
+      // As the SDK asks only for a command that leaves the sandbox: in it, Bash runs without asking.
+      const run = await ask("Bash", { command: "touch built.txt", dangerouslyDisableSandbox: true });
       if (run?.behavior === "allow") fs.writeFileSync(path.join(options.cwd!, "built.txt"), "");
       const answer = await ask("AskUserQuestion", { questions: [{ question: "Which operator?", header: "Operator", multiSelect: false, options: [{ label: "+", description: "add" }, { label: "-", description: "subtract" }] },
         { question: "Which files?", header: "Files", multiSelect: true, options: [{ label: "math.js", description: "" }, { label: "README.md", description: "" }, { label: "package.json", description: "" }] }] });

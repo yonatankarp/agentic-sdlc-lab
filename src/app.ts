@@ -72,6 +72,10 @@ export async function startServer({ env, query, gh, runCheck }: AppDeps) {
     }
   });
   const events = new EventEmitter();
+  // Hosts a check, and the agent's sandboxed Bash, may reach: none unless you list them.
+  const allowedDomains = (env.VERIFY_ALLOWED_DOMAINS ?? "").split(",").map((d) => d.trim()).filter(Boolean);
+  const maxParallel = Number(env.MAX_PARALLEL ?? 3);
+  if (!Number.isInteger(maxParallel) || maxParallel < 1) throw new Error(`MAX_PARALLEL must be a whole number of 1 or more, not "${env.MAX_PARALLEL}"`);
   /** A ticket's change since it started, without the audit trail: what the reviewer reads, ships and the diff view shows. */
   const changeOf = (t: Ticket) => reviewDiff(t.repo, t.worktree, baseRef(t.repo, repos), undefined, [ARTIFACTS_ROOT]);
 
@@ -83,6 +87,7 @@ export async function startServer({ env, query, gh, runCheck }: AppDeps) {
     query,
     maxTurns: Number(env.MAX_TURNS ?? 30),
     maxBudgetUsd: Number(env.MAX_BUDGET_USD ?? 1),
+    maxParallel,
     env, // TIER_<PHASE>, MODEL_STRONG/BALANCED/FAST; a typo stops the server here
     features: [
       // The repo's CLAUDE.md and skills, read at the commit the ticket started from.
@@ -92,12 +97,13 @@ export async function startServer({ env, query, gh, runCheck }: AppDeps) {
         // Fails closed: no sandbox for this OS (or its dependencies missing) and the server doesn't start.
         runCheck: runCheck ?? await createCheckRunner({
           dataDir,
-          allowedDomains: (env.VERIFY_ALLOWED_DOMAINS ?? "").split(",").map((d) => d.trim()).filter(Boolean),
+          allowedDomains,
           timeoutMs: Number(env.CHECK_TIMEOUT_MIN ?? 15) * 60_000,
         }),
         maxFixRounds: Number(env.MAX_FIX_ROUNDS ?? 3),
         lastRoundModel: "plan", // the last fix round runs on the model that wrote the plan
         testPatterns: env.TEST_PATTERNS ? env.TEST_PATTERNS.split(",").map((p) => new RegExp(p.trim())) : TEST_PATTERNS,
+        agentSandbox: { allowedDomains, env, home: os.homedir() },
       }),
       review({ maxRounds: Number(env.MAX_REVIEW_ROUNDS ?? 2), diff: changeOf }),
       artifacts(),
