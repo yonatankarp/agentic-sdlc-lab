@@ -7,6 +7,10 @@
 | 3 | 2026-12-12 12:50:30 UTC | after fix 1 | failed | 1 | 0.2s |
 | 4 | 2026-12-12 12:50:34 UTC | after fix 2 | failed | 1 | 0.2s |
 | 5 | 2026-12-12 12:50:43 UTC | after fix 3 | failed | 1 | 0.2s |
+| 6 | 2026-12-12 13:58:34 UTC | build | failed | 1 | 0.3s |
+| 7 | 2026-12-12 13:58:41 UTC | after fix 1 | failed | 1 | 0.2s |
+| 8 | 2026-12-12 13:58:46 UTC | after fix 2 | failed | 1 | 0.2s |
+| 9 | 2026-12-12 13:59:07 UTC | after fix 3 | failed | 1 | 0.2s |
 
 ## Run 1
 
@@ -198,5 +202,164 @@ env(73222) deny(1) sysctl-read kern.iossupportversion
 node(73222) deny(1) sysctl-read kern.iossupportversion
 tsc(73222) deny(1) sysctl-read kern.iossupportversion
 tsc(73222) deny(1) system-info vfs.disk-space
+</sandbox_violations>
+```
+
+## Run 6
+
+Command: `npm run check && npm test`
+
+End of the output:
+
+```
+
+> agentic-sdlc-lab@0.1.0 check
+> tsc
+
+error TS2688: Cannot find type definition file for 'node'.
+  The file is in the program because:
+    Entry point of type library 'node' specified in compilerOptions
+
+<sandbox_violations>
+bash(30733) deny(1) sysctl-read kern.iossupportversion
+env(30734) deny(1) sysctl-read kern.iossupportversion
+node(30734) deny(1) sysctl-read kern.iossupportversion
+node(30734) deny(1) file-read-data /Users/yonatankarp-rudin/.CFUserTextEncoding
+node(30734) deny(1) file-read-data /Users/yonatankarp-rudin/.CFUserTextEncoding
+node(30734) deny(1) system-info vfs.disk-space
+node(30734) deny(1) system-info vfs.disk-space
+node(30734) deny(1) system-info vfs.disk-space
+node(30734) deny(1) file-read-data /Users/yonatankarp-rudin/Library/Preferences/ByHost/.GlobalPreferences.773C0F8D-E125-5CC8-875D-F0BB99B08519.plist
+node(30734) deny(1) file-read-data /Users/yonatankarp-rudin/Library/Preferences/.GlobalPreferences.plist
+node(30734) deny(1) file-read-data /Users/yonatankarp-rudin/Library/Preferences/.GlobalPreferences_m.plist
+node(30734) deny(1) system-info vfs.disk-space
+node(30734) deny(1) system-info net.link.addr
+node(30734) deny(1) system-info net.link.addr
+node(30734) deny(1) system-info vfs.disk-space
+sh(30762) deny(1) sysctl-read kern.iossupportversion
+bash(30762) deny(1) sysctl-read kern.iossupportversion
+env(30762) deny(1) sysctl-read kern.iossupportversion
+node(30762) deny(1) sysctl-read kern.iossupportversion
+tsc(30762) deny(1) sysctl-read kern.iossupportversion
+tsc(30762) deny(1) system-info vfs.disk-space
+</sandbox_violations>
+```
+
+## Run 7
+
+Command: `npm run check && npm test`
+
+End of the output:
+
+```
+
+> agentic-sdlc-lab@0.1.0 check
+> tsc
+
+error TS2688: Cannot find type definition file for 'node'.
+  The file is in the program because:
+    Entry point of type library 'node' specified in compilerOptions
+
+<sandbox_violations>
+bash(31137) deny(1) sysctl-read kern.iossupportversion
+env(31138) deny(1) sysctl-read kern.iossupportversion
+node(31138) deny(1) sysctl-read kern.iossupportversion
+node(31138) deny(1) file-read-data /Users/yonatankarp-rudin/.CFUserTextEncoding
+node(31138) deny(1) file-read-data /Users/yonatankarp-rudin/.CFUserTextEncoding
+node(31138) deny(1) system-info vfs.disk-space
+node(31138) deny(1) system-info vfs.disk-space
+node(31138) deny(1) file-read-data /Users/yonatankarp-rudin/Library/Preferences/ByHost/.GlobalPreferences.773C0F8D-E125-5CC8-875D-F0BB99B08519.plist
+node(31138) deny(1) file-read-data /Users/yonatankarp-rudin/Library/Preferences/.GlobalPreferences.plist
+node(31138) deny(1) file-read-data /Users/yonatankarp-rudin/Library/Preferences/.GlobalPreferences_m.plist
+node(31138) deny(1) system-info vfs.disk-space
+node(31138) deny(1) system-info net.link.addr
+node(31138) deny(1) system-info net.link.addr
+node(31138) deny(1) system-info vfs.disk-space
+sh(31172) deny(1) sysctl-read kern.iossupportversion
+bash(31172) deny(1) sysctl-read kern.iossupportversion
+env(31172) deny(1) sysctl-read kern.iossupportversion
+node(31172) deny(1) sysctl-read kern.iossupportversion
+tsc(31172) deny(1) sysctl-read kern.iossupportversion
+tsc(31172) deny(1) system-info vfs.disk-space
+</sandbox_violations>
+```
+
+## Run 8
+
+Command: `npm run check && npm test`
+
+End of the output:
+
+```
+
+> agentic-sdlc-lab@0.1.0 check
+> tsc
+
+error TS2688: Cannot find type definition file for 'node'.
+  The file is in the program because:
+    Entry point of type library 'node' specified in compilerOptions
+
+<sandbox_violations>
+bash(31355) deny(1) sysctl-read kern.iossupportversion
+env(31356) deny(1) sysctl-read kern.iossupportversion
+node(31356) deny(1) sysctl-read kern.iossupportversion
+node(31356) deny(1) file-read-data /Users/yonatankarp-rudin/.CFUserTextEncoding
+node(31356) deny(1) file-read-data /Users/yonatankarp-rudin/.CFUserTextEncoding
+node(31356) deny(1) system-info vfs.disk-space
+node(31356) deny(1) system-info vfs.disk-space
+node(31356) deny(1) system-info vfs.disk-space
+node(31356) deny(1) file-read-data /Users/yonatankarp-rudin/Library/Preferences/ByHost/.GlobalPreferences.773C0F8D-E125-5CC8-875D-F0BB99B08519.plist
+node(31356) deny(1) file-read-data /Users/yonatankarp-rudin/Library/Preferences/.GlobalPreferences.plist
+node(31356) deny(1) file-read-data /Users/yonatankarp-rudin/Library/Preferences/.GlobalPreferences_m.plist
+node(31356) deny(1) system-info vfs.disk-space
+node(31356) deny(1) system-info net.link.addr
+node(31356) deny(1) system-info net.link.addr
+node(31356) deny(1) system-info vfs.disk-space
+sh(31384) deny(1) sysctl-read kern.iossupportversion
+bash(31384) deny(1) sysctl-read kern.iossupportversion
+env(31384) deny(1) sysctl-read kern.iossupportversion
+node(31384) deny(1) sysctl-read kern.iossupportversion
+tsc(31384) deny(1) sysctl-read kern.iossupportversion
+tsc(31384) deny(1) system-info vfs.disk-space
+</sandbox_violations>
+```
+
+## Run 9
+
+Command: `npm run check && npm test`
+
+End of the output:
+
+```
+
+> agentic-sdlc-lab@0.1.0 check
+> tsc
+
+error TS2688: Cannot find type definition file for 'node'.
+  The file is in the program because:
+    Entry point of type library 'node' specified in compilerOptions
+
+<sandbox_violations>
+bash(31854) deny(1) sysctl-read kern.iossupportversion
+env(31855) deny(1) sysctl-read kern.iossupportversion
+node(31855) deny(1) sysctl-read kern.iossupportversion
+node(31855) deny(1) file-read-data /Users/yonatankarp-rudin/.CFUserTextEncoding
+node(31855) deny(1) file-read-data /Users/yonatankarp-rudin/.CFUserTextEncoding
+node(31855) deny(1) system-info vfs.disk-space
+node(31855) deny(1) system-info vfs.disk-space
+node(31855) deny(1) system-info vfs.disk-space
+node(31855) deny(1) file-read-data /Users/yonatankarp-rudin/Library/Preferences/ByHost/.GlobalPreferences.773C0F8D-E125-5CC8-875D-F0BB99B08519.plist
+node(31855) deny(1) file-read-data /Users/yonatankarp-rudin/Library/Preferences/.GlobalPreferences.plist
+node(31855) deny(1) file-read-data /Users/yonatankarp-rudin/Library/Preferences/.GlobalPreferences_m.plist
+node(31855) deny(1) system-info vfs.disk-space
+node(31855) deny(1) system-info net.link.addr
+node(31855) deny(1) system-info net.link.addr
+node(31855) deny(1) system-info vfs.disk-space
+sh(31884) deny(1) sysctl-read kern.iossupportversion
+bash(31884) deny(1) sysctl-read kern.iossupportversion
+env(31884) deny(1) sysctl-read kern.iossupportversion
+node(31884) deny(1) sysctl-read kern.iossupportversion
+tsc(31884) deny(1) sysctl-read kern.iossupportversion
+tsc(31884) deny(1) system-info vfs.disk-space
 </sandbox_violations>
 ```
