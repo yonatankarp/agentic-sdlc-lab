@@ -46,3 +46,5 @@ aside[hidden] { display: none; }
 form#followup { display: flex; align-items: flex-end; gap: var(--space-2); padding: var(--space-3) var(--space-5) var(--space-4); border-top: .5px solid var(--separator); }
 form#followup textarea { flex: 1; min-height: 34px; max-height: 160px; border-radius: 17px; padding: 7px 14px; }
 form#followup button { border-radius: 17px; min-height: 34px; padding: 0 16px; }
+/* What the lab did for the ticket before the agent (installing dependencies). */
+.item.setup { white-space: pre-wrap; color: var(--label-2); font-size: var(--text-sm); }

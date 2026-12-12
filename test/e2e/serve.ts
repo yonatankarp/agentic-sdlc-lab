@@ -23,6 +23,12 @@ fs.mkdirSync(repo, { recursive: true });
 git(dir, "init", "-q", "--bare", "-b", "main", "github.git");
 git(repo, "init", "-q", "-b", "main");
 fs.writeFileSync(path.join(repo, "math.js"), "export const add = (a, b) => a - b;\n");
+// A JavaScript repo with a dependency (from a folder: no network), so each ticket installs it into its worktree.
+fs.mkdirSync(path.join(repo, "dep"));
+fs.writeFileSync(path.join(repo, "dep", "package.json"), '{"name":"dep","version":"1.0.0"}');
+fs.writeFileSync(path.join(repo, "package.json"), '{"name":"demo","version":"1.0.0","type":"module","dependencies":{"dep":"file:dep"}}');
+fs.writeFileSync(path.join(repo, ".gitignore"), "node_modules/\n");
+execFileSync("npm", ["install", "--package-lock-only", "--offline", "--no-audit", "--no-fund"], { cwd: repo, stdio: "pipe", shell: process.platform === "win32" });
 git(repo, "add", "-A");
 git(repo, "commit", "-qm", "init");
 git(repo, "remote", "add", "origin", "https://github.com/octo/demo.git");

@@ -33,6 +33,8 @@ test("Blank, spec first: approve the spec and the plan, the ticket ends as an op
   await dialog.getByLabel("Intent").fill("add() subtracts; it should add.");
   await dialog.getByRole("button", { name: "Create ticket" }).click();
   await expect(dialog).toBeHidden(); // created: the dialog closes and the drawer opens on the ticket
+  // The repo has a package-lock.json: its dependencies are installed into the worktree before the agent starts.
+  await expect(page.locator(".item.setup").last()).toHaveText("Installed dependencies: npm ci --ignore-scripts --no-audit --no-fund");
 
   await page.getByRole("button", { name: "Approve and plan" }).click();
   await page.getByRole("button", { name: "Approve and build" }).click();

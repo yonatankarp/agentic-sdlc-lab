@@ -28,7 +28,8 @@ test("a ticket runs on the real SDK: its sandboxed Bash runs unasked, its Write 
   const card = page.locator(".card", { hasText: title });
   await expect(card).toContainText("PR open", { timeout: 90_000 });
 
-  await expect(page.locator(".item.check.pass")).toContainText("Checks passed"); // node, in the real sandbox
+  await expect(page.locator(".item.check.pass")).toContainText("Checks passed"); // node, in the real sandbox, with the installed dependency
+  await expect(page.locator(".item.setup").last()).toContainText("Installed dependencies");
   const branch = execFileSync("git", ["for-each-ref", "--sort=-committerdate", "--count=1", "--format=%(refname:short)", "refs/heads/agent/"], { cwd: path.join(dir, "github.git"), encoding: "utf8" }).trim();
   const pushed = execFileSync("git", ["show", `${branch}:math.js`], { cwd: path.join(dir, "github.git"), encoding: "utf8" });
   expect(pushed).toBe("export const add = (a, b) => a + b;\n"); // the SDK's Write tool, committed and pushed

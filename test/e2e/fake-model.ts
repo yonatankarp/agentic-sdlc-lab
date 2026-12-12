@@ -42,7 +42,7 @@ export async function startFakeModel(): Promise<{ url: string; requests: () => n
 
 function answerFor(fields: string[]): Record<string, unknown> {
   if (fields.includes("spec")) return { spec: "## Problem\nadd() subtracts.\n\n## Acceptance criteria\nAC1: add(2, 3) is 5." };
-  if (fields.includes("plan")) return { plan: "## Steps\n1. Use + in add() (math.js).", checkCommand: `node -e "import('./math.js').then((m) => process.exit(m.add(2, 3) === 5 ? 0 : 1))"` };
+  if (fields.includes("plan")) return { plan: "## Steps\n1. Use + in add() (math.js).", checkCommand: `test -f node_modules/dep/package.json && node -e "import('./math.js').then((m) => process.exit(m.add(2, 3) === 5 ? 0 : 1))"` };
   if (fields.includes("findings")) return { summary: "add() now adds, as the plan says.", findings: [] };
   throw new Error(`The fake model has no answer for ${fields.join(", ")}`);
 }

@@ -24,6 +24,16 @@ A worktree's `.git` is a one-line file: `gitdir: <repo>/.git/worktrees/<name>`. 
 
 Checked against the sandbox runtime on a worktree under home: overwriting, deleting or renaming `.git` (also as `.GIT`, since macOS ignores case) fails; `git status`, `git log`, `node` and `npm` work; `~/.ssh` and the lab's data folder can't be read.
 
+## Dependencies in the worktree
+
+A git worktree has no `node_modules`, because it's gitignored. With every command sandboxed and no network, neither the agent's `npm test` nor the checks could get one. The first ticket that hit this made a link to your main checkout's `node_modules`, which the check sandbox then refused to follow.
+
+So when the lab creates a ticket's worktree in a JavaScript repo, it installs the dependencies first, from the lockfile: `npm ci`, `pnpm install --frozen-lockfile`, `yarn install --frozen-lockfile` or `bun install --frozen-lockfile`. The conversation shows "Installing dependencies" and then "Installed" (or the error, and the agent goes on without them). Then the first run starts.
+
+- **It runs outside the sandbox, with your network.** It installs the base commit's lockfile before the agent has touched anything, so the agent can't choose what gets installed.
+- **Install scripts are off** (`--ignore-scripts`). A dependency's `postinstall` would run as you, and a repo cloned from GitHub may not be yours. A package that needs its script (a native build) won't work until you run it yourself in the worktree.
+- **A dependency the agent adds** isn't installed: the agent has no network unless `VERIFY_ALLOWED_DOMAINS` lists the registry.
+
 ## How it's built
 
 - **The runner is a pool** (`src/core/runner.ts`). `active` was a single slot; it's now a `Map` from ticket to its run. `pump()` starts queued jobs while fewer than `maxParallel` runs are working, where "working" leaves out runs with an open request. `ask()` calls `pump()` once its request is pending, so a parked run's slot goes to the next ticket. When you answer, that run resumes even if the pool is full, so for a while more than `MAX_PARALLEL` can work: a `shortcut:` comment says so.
