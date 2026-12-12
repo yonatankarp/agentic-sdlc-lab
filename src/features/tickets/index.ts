@@ -4,6 +4,7 @@ import { ticketModels } from "../../core/models.ts";
 import type { Lab } from "../../core/runner.ts";
 import type { Ticket } from "../../core/store.ts";
 import { createWorktree } from "../../core/worktree.ts";
+import { installCommand, installDeps } from "./deps.ts";
 import { loadForms, renderAnswers } from "./intent.ts";
 import { baseRef, branchOf, fetchClone, resolveRepo, type RepoSettings } from "./repos.ts";
 
@@ -69,7 +70,18 @@ export function tickets({ lab, repos, worktreeRoot }: TicketDeps): Routes {
           lab.created(ticket, { baseBranch: branchOf(repo, base), body });
           lab.addItem(id, { kind: "user", text: prompt, meta: {} });
           lab.core.milestone(id, "ticket created");
-          lab.enqueue(id, first.prompt);
+          // A JavaScript repo's dependencies, so the agent's tests and the checks can run: then the first run.
+          const install = installCommand(worktree);
+          if (!install) lab.enqueue(id, first.prompt);
+          else {
+            const shown = install.join(" ");
+            lab.addItem(id, { kind: "setup", text: `Installing dependencies: ${shown}`, meta: {} });
+            // shortcut: Cancel can't stop a ticket while it installs (it isn't queued yet); add it if installs get slow.
+            void installDeps(worktree, install).then(
+              () => lab.addItem(id, { kind: "setup", text: `Installed dependencies: ${shown}`, meta: {} }),
+              (e: Error) => lab.addItem(id, { kind: "setup", text: `Installing dependencies failed, so the agent works without them:\n${e.message}`, meta: { failed: true } }),
+            ).finally(() => lab.enqueue(id, first.prompt));
+          }
           return reply(201, lab.view(store.getTicket(id)!));
         },
       },
