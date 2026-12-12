@@ -1,0 +1,5 @@
+{
+  "title": "LRU cache",
+  "request": "Add an LruCache class in src/lru.js: new LruCache(capacity); get(key) returns the value or undefined and marks the key as recently used; set(key, value) adds or updates it (also marking it used) and, when over capacity, evicts the least recently used key; size is the number of entries. A capacity below 1 throws.",
+  "plan": "1. Create src/lru.js exporting class LruCache backed by a Map (insertion order = recency).\n2. get: delete and re-insert on a hit. set: delete, insert, evict the first key while size > capacity.\n3. Add tests for eviction order, updates and the capacity check."
+}
