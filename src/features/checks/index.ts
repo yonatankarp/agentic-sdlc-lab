@@ -4,6 +4,7 @@ import type { Item, Ticket } from "../../core/store.ts";
 import { fenced, when } from "../../core/markdown.ts";
 import { fixPrompt } from "./prompts.ts";
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { agentSandbox, type RunCheck } from "./sandbox.ts";
 import { changesTest, TEST_PATTERNS } from "./tests.ts";
@@ -58,9 +59,14 @@ export const checks = ({ runCheck, maxFixRounds, testPatterns = TEST_PATTERNS, l
       sandbox: agentSandbox({
         ...box,
         cwd: ticket.worktree,
-        readable: [path.join(ticket.repo, ".git")], // a worktree's git data lives in the repo's: git status works
-        // A fix can't weaken a test from Bash either: the repo's tests are read-only (leaving the sandbox asks you).
-        readOnly: job.fix ? testFiles(ticket.worktree, testPatterns) : [],
+        readable: [path.join(fs.realpathSync(ticket.repo), ".git")], // a worktree's git data lives in the repo's: git status works
+        readOnly: [
+          // The worktree's `.git` file says where its git data is, and the lab runs git there unsandboxed (the audit
+          // commit, ship): pointed at a config of the agent's making, that would run anything (core.fsmonitor).
+          path.join(ticket.worktree, ".git"),
+          // A fix can't weaken a test from Bash either: the tests are read-only (leaving the sandbox asks you).
+          ...(job.fix ? testFiles(ticket.worktree, testPatterns) : []),
+        ],
         unsandboxed: true,
       }),
     } : undefined,
@@ -71,9 +77,9 @@ export const checks = ({ runCheck, maxFixRounds, testPatterns = TEST_PATTERNS, l
   };
 };
 
-/** The worktree's tracked files that are tests, as absolute paths. */
+/** The worktree's test files, as absolute paths: tracked, and new ones the build wrote (not yet committed). */
 function testFiles(worktree: string, patterns: RegExp[]): string[] {
-  const files = execFileSync("git", ["ls-files", "-z"], { cwd: worktree, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
+  const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: worktree, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
   return files.filter((f) => patterns.some((re) => re.test(f))).map((f) => path.join(worktree, f));
 }
 

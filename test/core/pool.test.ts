@@ -94,13 +94,14 @@ test("the agent's Bash: sandboxed in the build, test files read-only in a fix ru
   fs.writeFileSync(path.join(wt, "test", "math.test.js"), "");
   execFileSync("git", ["init", "-q"], { cwd: wt });
   execFileSync("git", ["add", "."], { cwd: wt });
+  fs.writeFileSync(path.join(wt, "test", "new.test.js"), ""); // the build's new test, not committed yet
 
   const store = openStore(":memory:");
   const events = new EventEmitter();
   const calls: Options[] = [];
   const query: QueryFn = ({ options }) => (calls.push(options), (async function* () { yield result(0); })());
   const lab = makeLab({ store, events, query, agentSandbox: { allowedDomains: ["registry.npmjs.org"], env: { PATH: "" }, home: "/Users/me" } });
-  createTicket(store, { id: "t-1", repo: "/r", baseBranch: "main", prUrl: null, title: "t", prompt: "p", models: MODELS, status: "queued", phase: "build", branch: "agent/t-1", worktree: wt, sessionId: null, checkCommand: null, costUsd: 0, priorCostUsd: 0, createdAt: 0 });
+  createTicket(store, { id: "t-1", repo: wt, baseBranch: "main", prUrl: null, title: "t", prompt: "p", models: MODELS, status: "queued", phase: "build", branch: "agent/t-1", worktree: wt, sessionId: null, checkCommand: null, costUsd: 0, priorCostUsd: 0, createdAt: 0 });
   const settled = () => new Promise<void>((resolve) => events.on("ticket", (t: Ticket) => ["done", "failed", "plan_review"].includes(t.status) && resolve()));
 
   let s = settled();
@@ -111,13 +112,13 @@ test("the agent's Bash: sandboxed in the build, test files read-only in a fix ru
   assert.equal(build.allowUnsandboxedCommands, true, "a command that leaves the sandbox asks you");
   assert.deepEqual(build.network?.allowedDomains, ["registry.npmjs.org"]);
   assert.deepEqual(build.filesystem?.denyRead, ["/Users/me"]);
-  assert.ok(build.filesystem?.allowRead?.includes(wt) && build.filesystem.allowRead.includes("/r/.git"));
-  assert.deepEqual(build.filesystem?.denyWrite, []);
+  assert.ok(build.filesystem?.allowRead?.includes(wt) && build.filesystem.allowRead.includes(path.join(wt, ".git")));
+  assert.deepEqual(build.filesystem?.denyWrite, [path.join(wt, ".git")], "the worktree's .git file says where git runs: never writable");
 
   s = settled();
   lab.enqueue("t-1", "fix", { resume: true, fix: true });
   await s;
-  assert.deepEqual(calls[1].sandbox!.filesystem?.denyWrite, [path.join(wt, "test", "math.test.js")]);
+  assert.deepEqual(calls[1].sandbox!.filesystem?.denyWrite?.toSorted(), [".git", "test/math.test.js", "test/new.test.js"].map((f) => path.join(wt, f)));
 
   s = settled();
   lab.enqueue("t-1", "plan", { phase: "plan" });

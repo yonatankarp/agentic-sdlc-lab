@@ -3,8 +3,8 @@
 Until now the lab ran one ticket at a time, and every Bash command the agent wanted stopped the ticket in "Needs you" until you clicked Approve. A build that ran `npm test` five times asked five times, and a ticket parked on a question blocked every ticket behind it. This step fixes three things:
 
 - **The agent's Bash runs in a sandbox, without asking.** It's the same sandbox runtime the checks use since step 03, applied to the agent's commands through the SDK's `sandbox` option:
-  - Writes only inside the ticket's worktree.
-  - Reads only the worktree, the repo's git data (so `git status` and `git diff` work) and your toolchains (the folders of your `PATH`, like `~/.sdkman`). The rest of your home is off limits: `~/.ssh`, `~/.aws`, the lab's own data folder.
+  - Writes only inside the ticket's worktree, and never its `.git` file (see below).
+  - In your home, reads only the worktree, the repo's git data (so `git status` and `git diff` work), your git config (git stops at one it can't read) and your toolchains (the folders of your `PATH`, like `~/.sdkman`). The rest of your home is off limits: `~/.ssh`, `~/.aws`, the lab's own data folder. Outside your home (`/usr`, `/etc`, `/tmp`) it reads like any program.
   - The network reaches only `VERIFY_ALLOWED_DOMAINS`, the same list the checks get. None: no network.
   - A command that needs more can ask to leave the sandbox. That one still asks you, as before. Commands in the sandbox never reach `canUseTool`, so they don't ask, and they don't show as requests.
 - **Several tickets run at once.** Up to `MAX_PARALLEL` (default 3). Each ticket already works in its own git worktree, so they don't touch each other's files. A ticket waiting for you doesn't hold a slot: waiting for a spec or plan approval never did (the run has ended), and now a run parked on a question or a command approval doesn't either.
@@ -14,9 +14,15 @@ Until now the lab ran one ticket at a time, and every Bash command the agent wan
 
 Since step 03, a fix run (after failing checks) asks you before it changes a test file. That rule lived in `canUseTool`, which sees Edit and Write. Bash got past it only because every Bash command asked you anyway. With sandboxed Bash running unasked, a fix run could `sed -i` a test and nobody would see.
 
-You chose to move the rule into the sandbox. In a fix run, the repo's test files (`git ls-files` matched against `TEST_PATTERNS`) are `denyWrite`. A command that tries to edit one fails. If the agent then retries it outside the sandbox, you get the usual approval card. The build itself may still write tests: that's where it's supposed to add them.
+You chose to move the rule into the sandbox. In a fix run, the repo's test files are `denyWrite`: `git ls-files --cached --others` matched against `TEST_PATTERNS`, so the test the build just wrote (not committed yet) counts too. A command that tries to edit, delete or rename one fails. If the agent then retries it outside the sandbox, you get the usual approval card. The build itself may still write tests: that's where it's supposed to add them.
 
 The plan and review phases don't have Bash at all, so they get no sandbox and stay read-only.
+
+## The `.git` file is never writable
+
+A worktree's `.git` is a one-line file: `gitdir: <repo>/.git/worktrees/<name>`. The lab runs git in the worktree itself, outside any sandbox: the audit commit at each milestone, the review diff, ship's commit and push. If Bash could point that line at a folder of its own, with a config that sets `core.fsmonitor`, the lab's next `git status` would run that command as you, with your ssh keys and `gh` login. That's why the core's permission rule refuses Edit and Write under `.git`, and it's why the sandbox makes the `.git` file read-only in every phase with Bash. Since step 07b, ticket text can come from a stranger's issue, so this is a real path for a prompt injection.
+
+Checked against the sandbox runtime on a worktree under home: overwriting, deleting or renaming `.git` (also as `.GIT`, since macOS ignores case) fails; `git status`, `git log`, `node` and `npm` work; `~/.ssh` and the lab's data folder can't be read.
 
 ## How it's built
 
@@ -27,7 +33,11 @@ The plan and review phases don't have Bash at all, so they get no sandbox and st
 
 ## Tests
 
-- `test/core/pool.test.ts`: four tickets with a limit of 3 start three, and finishing one starts the fourth; a run waiting for an answer frees its slot; cancel stops only its own ticket; the build's session gets the sandbox, a fix run's has the test file as `denyWrite`, the plan's has none.
+- `test/core/pool.test.ts`:
+  - four tickets with a limit of 3 start three, and finishing one starts the fourth;
+  - a run waiting for an answer frees its slot;
+  - cancel stops only its own ticket;
+  - the build's session gets the sandbox with `.git` read-only, a fix run's adds the tests (a committed one and a new one), and the plan's has no sandbox.
 - The real-SDK e2e test now has the fake model run `echo sandboxed > ran.txt` before its Write. The test checks that `ran.txt` is pushed and that no request came up. Without the sandbox the same test fails: the command waits for an approval nobody gives.
 - The page e2e test for Cancel also checks the swimlane: the card is in the demo lane's "Needs you" group, and folding the lane hides it, across a reload.
 

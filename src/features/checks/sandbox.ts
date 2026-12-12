@@ -201,7 +201,12 @@ export function agentSandbox(o: { cwd: string; allowedDomains: string[]; env: No
     autoAllowBashIfSandboxed: true,
     allowUnsandboxedCommands: o.unsandboxed,
     network: { strictAllowlist: true, allowedDomains: o.allowedDomains },
-    filesystem: { denyRead: [o.home], allowRead: [o.cwd, ...(o.readable ?? []), ...toolchainDirs(o.env, o.home)], denyWrite: o.readOnly ?? [] },
+    filesystem: {
+      denyRead: [o.home],
+      // git stops at a config file it can't read: yours (name, ignores, aliases) is readable, never writable.
+      allowRead: [o.cwd, ...(o.readable ?? []), path.join(o.home, ".gitconfig"), path.join(o.home, ".config", "git"), ...toolchainDirs(o.env, o.home)],
+      denyWrite: o.readOnly ?? [],
+    },
     credentials: { preset: "standard" },
   };
 }
