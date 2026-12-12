@@ -20,7 +20,12 @@ export function installCommand(dir: string): string[] | null {
 /** Installs them, with your network; the lockfile is the base commit's, before the agent could change it. */
 export function installDeps(dir: string, cmd: string[], timeoutMs = 10 * 60_000): Promise<void> {
   return new Promise((resolve, reject) => {
-    execFile(cmd[0], cmd.slice(1), { cwd: dir, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, shell: process.platform === "win32" }, (err, _out, stderr) =>
-      err ? reject(new Error(`${(err as NodeJS.ErrnoException).code === "ENOENT" ? `${cmd[0]} isn't installed` : err.message.split("\n")[0]}${stderr ? `\n${stderr.trim().slice(-2000)}` : ""}`)) : resolve());
+    // Windows runs it through cmd (npm is npm.cmd there): a missing command is cmd's exit code 9009, not ENOENT.
+    execFile(cmd[0], cmd.slice(1), { cwd: dir, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, shell: process.platform === "win32" }, (err, _out, stderr) => {
+      if (!err) return resolve();
+      const code = (err as NodeJS.ErrnoException).code as unknown;
+      const missing = code === "ENOENT" || code === 9009 || /is not recognized as an internal or external command/.test(stderr);
+      reject(new Error(`${missing ? `${cmd[0]} isn't installed` : err.message.split("\n")[0]}${stderr ? `\n${stderr.trim().slice(-2000)}` : ""}`));
+    });
   });
 }
