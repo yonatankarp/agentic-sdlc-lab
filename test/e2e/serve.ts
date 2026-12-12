@@ -4,10 +4,13 @@ import path from "node:path";
 import { startServer } from "../../src/app.ts";
 import type { Gh } from "../../src/core/git.ts";
 import type { QueryFn } from "../../src/core/runner.ts";
+import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
+import { startFakeModel } from "./fake-model.ts";
 
 // The lab for the end-to-end tests: the real server and page, with a fake agent, a fake gh and checks that pass.
-// One repo whose origin reads as GitHub (pushes land in a local bare repo), so tickets ship as pull requests.
-// What gh was asked goes to gh-calls.jsonl, for the tests to read. Started by playwright.config.ts.
+// With E2E_MODEL=1 only the model is fake: the real Agent SDK runs against fake-model.ts, and checks run in the
+// real sandbox. One repo whose origin reads as GitHub (pushes land in a local bare repo), so tickets ship as pull
+// requests. What gh was asked goes to gh-calls.jsonl, for the tests to read. Started by playwright.config.ts.
 
 const dir = process.env.E2E_DIR!;
 fs.rmSync(dir, { recursive: true, force: true });
@@ -67,10 +70,18 @@ const gh: Gh = async (args) => {
   return ""; // comments, labels
 };
 
+const realSdk = process.env.E2E_MODEL === "1";
+if (realSdk) {
+  // The SDK's CLI reads these from the environment: the fake model, a key it accepts, and a config folder of its own
+  // (no login, settings or sessions from your ~/.claude).
+  const model = await startFakeModel();
+  Object.assign(process.env, { ANTHROPIC_BASE_URL: model.url, ANTHROPIC_API_KEY: "sk-fake", CLAUDE_CONFIG_DIR: path.join(dir, "claude") });
+  delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+}
 const { token } = await startServer({
   env: { ...process.env, DATA_DIR: path.join(dir, "data"), REPO_ROOTS: path.join(dir, "repos"), PORT: process.env.E2E_PORT, PR_POLL_MIN: "60" },
-  query,
+  query: realSdk ? sdkQuery : query,
   gh,
-  runCheck: async () => ({ exitCode: 0, output: "ok", timedOut: false, durationMs: 1 }),
+  ...(!realSdk && { runCheck: async () => ({ exitCode: 0, output: "ok", timedOut: false, durationMs: 1 }) }),
 });
 fs.writeFileSync(path.join(dir, "token"), token!);

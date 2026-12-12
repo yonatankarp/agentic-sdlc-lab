@@ -67,7 +67,8 @@ npm run eval -- --models fast/low,balanced/medium --budget 1   # evals: real API
 
 ```bash
 npm test       # unit tests (fake agent, no tokens spent)
-npm run e2e    # end-to-end: the real server and page in Chromium, fake agent and gh (once: npx playwright install chromium)
+npm run e2e    # end-to-end in Chromium (once: npx playwright install chromium): the page's flows with a fake agent,
+               # and one ticket on the real Agent SDK, tools and check sandbox with only the model faked
 npm run check  # type-check
 ```
 

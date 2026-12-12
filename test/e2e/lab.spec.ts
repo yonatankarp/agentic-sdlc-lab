@@ -1,10 +1,11 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
 // The core loop through the real page: a ticket made in the dialog goes spec → plan → build → review → PR.
-const dir = process.env.E2E_DIR!;
+const dir = path.join(os.tmpdir(), "agentic-sdlc-lab-e2e-lab"); // playwright.config.ts
 const ghCalls = (): string[][] => fs.readFileSync(path.join(dir, "gh-calls.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 
 async function openDialog(page: Page) {
