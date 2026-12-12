@@ -61,7 +61,8 @@ jobs:
         env:
           REQUIRE_SANDBOX: "1" # a sandbox that can't start fails the run instead of skipping its tests
 
-  # The real page in a real browser: the lab's core loop, with a fake agent and a fake gh (no tokens spent).
+  # The real page in a real browser: the lab's core loop with a fake agent, and one ticket on the real Agent SDK
+  # with only the model faked (test/e2e/fake-model.ts). No tokens are spent; gh is fake too.
   e2e:
     name: e2e
     runs-on: ubuntu-24.04
@@ -73,6 +74,15 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      # The real-SDK test runs its check in the real sandbox: the same setup as the test job's.
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap socat ripgrep
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo sysctl -w kernel.unprivileged_userns_clone=1 || true
+      - run: |
+          git config --global user.name ci
+          git config --global user.email ci@example.invalid
       - run: npm run e2e
       - uses: actions/upload-artifact@v4
         if: failure()
