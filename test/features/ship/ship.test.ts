@@ -212,7 +212,7 @@ test("a ticket from an issue: the PR closes it, and the issue hears when the tic
   await s.settled();
   assert.equal(s.store.getTicket("t-1")!.status, "pr_open");
   const create = s.calls.find((c) => c[1] === "create")!;
-  assert.match(create[create.indexOf("--body") + 1], /\n\nCloses octo\/repo#12\n\n---\nOpened by agentic-sdlc-lab/);
+  assert.match(create[create.indexOf("--body") + 1], /^Closes octo\/repo#12\n\n---\nOpened by agentic-sdlc-lab/, "the issue, not the request quoting it");
   await new Promise((r) => setImmediate(r));
   const comments = s.calls.filter((c) => c[0] === "issue" && c[1] === "comment");
   assert.deepEqual(comments.map((c) => c.slice(2, 5)), [["12", "-R", "octo/repo"], ["12", "-R", "octo/repo"]]);

@@ -15,6 +15,7 @@ $("repo-row").after(row);
 async function load() {
   const repo = f.repo.value;
   row.hidden = true;
+  pick.replaceChildren(); // another repo's issue number must not go with the ticket, even while this one loads
   if (!repo) return;
   try {
     const { github, issues } = await api("GET", `/api/issues?repo=${encodeURIComponent(repo)}`);
@@ -45,6 +46,8 @@ pick.onchange = async () => {
 };
 
 f.repo.addEventListener("change", load);
+// Another form is another request: the ticket is no longer that issue's (no comment, no Closes).
+$("pick").addEventListener("click", (e) => e.target.closest("button") && e.target.textContent !== "Blank" && (pick.value = ""));
 $("new-open").addEventListener("click", load);
 
 // The drawer links the ticket's issue.

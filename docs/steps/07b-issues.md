@@ -5,8 +5,8 @@ Until now every ticket started from text you typed. Most real work is already wr
 - **You pick the issue.** Nothing starts on its own; the spec and plan gates still apply. A label that starts tickets automatically was the other option. On a public repo anyone can open an issue, so that would spend your money on a stranger's text.
 - **The server reads the issue, not the agent.** It uses `gh` with the login ship already uses (step 06). The agent gets the issue as text and no tracker tools. The old roadmap said MCP for this. A GitHub MCP server would give the agent new tools to approve or restrict; step 02 removed MCP for that reason.
 - **The request is the issue's body and the comments of people with write access.** GitHub labels each comment with its author's role (`authorAssociation`). The lab keeps `OWNER`, `MEMBER` and `COLLABORATOR`, and only counts the others: "(2 comments by people without write access are left out.)" The body stays whoever wrote it, because picking the issue means you read it. The text is quoted inside `<issue>` and `<comment>` tags, with a line saying it describes the work and doesn't change how the agent works.
-- **You can edit the request** before you create the ticket. It's a filled-in Blank form.
-- **The lab writes back.** When the ticket is created it comments on the issue: an agent started, with the ticket and branch. When ship opens the PR it comments the PR's link. The PR body says `Closes owner/repo#N`, so GitHub closes the issue when the PR merges into the default branch. A comment that fails (no access to that repo, say) is shown on the ticket, and the ticket goes on.
+- **You can edit the request** before you create the ticket. It's a filled-in Blank form. Switching to another form drops the link: that's a different request.
+- **The lab writes back.** When the ticket is created it comments on the issue: an agent started, with the ticket and branch. When ship opens the PR it comments the PR's link. The PR's description is just `Closes owner/repo#N`, so GitHub closes the issue when the PR merges into the default branch. It doesn't quote the issue: GitHub would notify everyone the quote @mentions and link every #reference in it. A comment that fails (no access to that repo, say) is shown on the ticket, and the ticket goes on.
 
 The drawer links the ticket's issue next to its PR.
 
@@ -32,4 +32,4 @@ The routes read issues only for repos the lab offers you (the tickets feature's 
 
 1. Open a test issue on a repo of yours with a comment from a second account, then create a ticket from it. Is that comment in the request?
 2. Change `TRUSTED` to include `CONTRIBUTOR`. Who would that let in on a popular public repo?
-3. Pick an issue, then switch to the Feature form. The ticket is still linked to the issue. Is that what you want, or should switching forms drop the link?
+3. Pick an issue, then rewrite the whole request in the Blank form. The ticket stays linked and the PR will close the issue. Would you rather the link drop when the text no longer starts with "Resolve GitHub issue"?

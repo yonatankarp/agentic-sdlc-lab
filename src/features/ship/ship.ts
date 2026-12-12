@@ -64,10 +64,11 @@ export function createShipper(deps: ShipDeps) {
   }
 
   function prBody(t: ShipTicket): string {
-    const request = t.prompt.length > 4000 ? `${t.prompt.slice(0, 4000)}\n\n[cut]` : t.prompt;
-    const dir = trail(t);
+    // From an issue: the issue is the description. Quoting it would ping everyone it @mentions, and its #refs.
     const closes = issues()?.prNote(t);
-    return `${request}\n\n${closes ? `${closes}\n\n` : ""}---\nOpened by agentic-sdlc-lab, ticket \`${t.id}\`.${dir ? ` The spec, plan, checks and review are in \`${dir}/\` on this branch.` : ""}`;
+    const request = closes ?? (t.prompt.length > 4000 ? `${t.prompt.slice(0, 4000)}\n\n[cut]` : t.prompt);
+    const dir = trail(t);
+    return `${request}\n\n---\nOpened by agentic-sdlc-lab, ticket \`${t.id}\`.${dir ? ` The spec, plan, checks and review are in \`${dir}/\` on this branch.` : ""}`;
   }
 
   /** Commit, push (never forced), open the PR the first time. Fails into ship_failed with git's or gh's message. */
