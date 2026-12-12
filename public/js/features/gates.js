@@ -30,9 +30,16 @@ function renderDoc(it) {
   const send = (approve) =>
     api("POST", `/api/tickets/${it.ticketId}/${it.kind}`, { approve, feedback: note.value, ...(cmd && { checkCommand: cmd.value }) }).catch(report);
   approve.onclick = () => send(true);
-  revise.onclick = () => send(false);
+  // Sending it back needs a reason: say so at the box, instead of the server's error.
+  revise.onclick = () => {
+    if (note.value.trim()) return send(false);
+    note.setCustomValidity("Say what to change");
+    note.reportValidity();
+  };
+  note.oninput = () => note.setCustomValidity("");
   if (cmd) box.append(el("label", { className: "cmd-label" }, el("strong", {}, "Checks"), " run after every build, sandboxed (empty: none)", cmd));
-  box.append(note, el("div", { className: "actions" }, approve, revise));
+  // The feedback sits with the buttons, in the bar that stays in view: after a long spec it was out of sight.
+  box.append(el("div", { className: "actions" }, note, approve, revise));
   return box;
 }
 

@@ -58,6 +58,14 @@ test("Request changes on the spec: the feedback goes back, and the revised spec 
   await dialog.getByLabel("Intent").fill("add() subtracts.");
   await dialog.getByRole("button", { name: "Create ticket" }).click();
 
+  // After a long spec, the feedback box is in view next to the buttons, without scrolling.
+  await expect(page.getByLabel("Spec feedback")).toBeInViewport();
+  // Sent back with no reason: the box asks for one, and nothing goes to the server.
+  page.on("dialog", (d) => { throw new Error(`Unexpected alert: ${d.message()}`); });
+  await page.getByRole("button", { name: "Request changes" }).click();
+  await expect(page.getByLabel("Spec feedback")).toBeFocused();
+  expect(await page.getByLabel("Spec feedback").evaluate((t: HTMLTextAreaElement) => t.validationMessage)).toBe("Say what to change");
+
   await page.getByLabel("Spec feedback").fill("Shorter, please");
   await page.getByRole("button", { name: "Request changes" }).click();
   await expect(page.locator(".item.spec.decision")).toContainText("add() subtracts (revised).");
