@@ -31,9 +31,9 @@ function renderRequest(it) {
   box.classList.add("decision");
   const form = el("form");
   questions.forEach((q, i) => {
-    const set = el("fieldset", {}, el("legend", {}, q.question));
+    const set = el("fieldset", {}, el("legend", {}, q.question, q.multiSelect ? el("span", { className: "muted" }, " (choose any)") : null));
     for (const o of q.options || []) {
-      set.append(el("label", { className: "opt" }, el("input", { type: "radio", name: `q${i}`, value: o.label }), ` ${o.label}`, o.description ? el("span", { className: "muted" }, ` — ${o.description}`) : null));
+      set.append(el("label", { className: "opt" }, el("input", { type: q.multiSelect ? "checkbox" : "radio", name: `q${i}`, value: o.label }), ` ${o.label}`, o.description ? el("span", { className: "muted" }, ` — ${o.description}`) : null));
     }
     set.append(el("input", { name: `other${i}`, placeholder: "Other (overrides the choice)", ariaLabel: `Other answer for: ${q.question}` }));
     form.append(set);
@@ -46,7 +46,8 @@ function renderRequest(it) {
     const answers = {};
     questions.forEach((q, i) => {
       const other = form.elements[`other${i}`].value.trim();
-      const picked = form.querySelector(`input[name="q${i}"]:checked`)?.value;
+      // A multi-select question takes several: the labels, comma-separated (as Claude Code sends them).
+      const picked = [...form.querySelectorAll(`input[name="q${i}"]:checked`)].map((c) => c.value).join(", ");
       if (other || picked) answers[q.question] = other || picked;
     });
     api("POST", `/api/requests/${it.id}`, { allow: true, answers }).catch(report);

@@ -77,8 +77,11 @@ test("the agent's requests: approve a command, answer a question, and the build 
   await expect(page.locator(".item.request.decision")).toContainText("touch built.txt");
   await page.getByRole("button", { name: "Approve", exact: true }).click();
   await page.getByRole("radio", { name: "+" }).check();
+  await page.getByRole("checkbox", { name: "math.js" }).check(); // multi-select: checkboxes, more than one
+  await page.getByRole("checkbox", { name: "README.md" }).check();
   await page.getByRole("button", { name: "Send answers" }).click();
   await expect(page.locator("#items")).toContainText("→ +");
+  await expect(page.locator("#items")).toContainText("→ math.js, README.md");
   await expect(card(page, title)).toContainText("PR open", { timeout: 20_000 });
 });
 
