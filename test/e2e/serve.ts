@@ -40,7 +40,9 @@ const query: QueryFn = ({ prompt, options }) => (async function* () {
   const text = String(prompt);
   const props = (options.outputFormat as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties ?? {};
   if ("spec" in props) {
-    yield result({ spec: text.includes("Shorter, please") ? "## Problem\nadd() subtracts (revised)." : "## Problem\nadd() subtracts.\n\n## Acceptance criteria\nAC1: add(2, 3) is 5." }) as never;
+    // A long spec (as real ones are) unless it was sent back: the revision is short.
+    const long = Array.from({ length: 40 }, (_, i) => `AC${i + 2}: add(${i}, 1) is ${i + 1}.`).join("\n\n");
+    yield result({ spec: text.includes("Shorter, please") ? "## Problem\nadd() subtracts (revised)." : `## Problem\nadd() subtracts.\n\n## Acceptance criteria\nAC1: add(2, 3) is 5.\n\n${long}` }) as never;
   } else if ("plan" in props) yield result({ plan: "## Steps\n1. Use + in add().", checkCommand: "" }) as never;
   else if ("findings" in props) yield result({ summary: "Matches the plan.", findings: [] }) as never;
   else {
