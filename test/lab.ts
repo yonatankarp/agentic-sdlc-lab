@@ -24,6 +24,9 @@ export interface TestLab {
   record?: (store: Store, ticketId: string, milestone: string) => void;
   /** Features after these (ship, debug, a test's own). */
   more?: FeatureFactory[];
+  maxParallel?: number;
+  /** The checks feature's agent sandbox. */
+  agentSandbox?: { allowedDomains: string[]; env: NodeJS.ProcessEnv; home: string };
 }
 
 const noQuery: QueryFn = () => (async function* () {})();
@@ -35,9 +38,10 @@ export function makeLab(t: TestLab) {
     query: t.query ?? noQuery,
     maxTurns: 5,
     maxBudgetUsd: 0.1,
+    maxParallel: t.maxParallel,
     features: [
       gates(),
-      checks({ runCheck: t.runCheck ?? (async () => ({ exitCode: 0, output: "", timedOut: false, durationMs: 1 })), maxFixRounds: t.maxFixRounds ?? 3, lastRoundModel: "plan" }),
+      checks({ runCheck: t.runCheck ?? (async () => ({ exitCode: 0, output: "", timedOut: false, durationMs: 1 })), maxFixRounds: t.maxFixRounds ?? 3, lastRoundModel: "plan", agentSandbox: t.agentSandbox }),
       ...(t.review ? [review(t.review)] : []),
       artifacts({ record: t.record ?? (() => false) }),
       ...(t.more ?? []),

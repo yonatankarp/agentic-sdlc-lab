@@ -106,6 +106,17 @@ test("Cancel on a ticket waiting for you closes it", async ({ page }) => {
   await dialog.getByRole("button", { name: "Create ticket" }).click();
   await expect(page.getByRole("button", { name: "Approve and plan" })).toBeVisible();
 
+  // The board's swimlane for the repo: the card is in its "Needs you" column; folding the lane hides it, across a reload.
+  const lane = page.getByRole("region", { name: "demo" });
+  await expect(lane.getByRole("group", { name: /^Needs you: / })).toContainText(title);
+  await lane.getByRole("button", { name: /^demo/ }).click();
+  await expect(lane.getByRole("button", { name: /^demo/ })).toHaveAttribute("aria-expanded", "false");
+  await expect(card(page, title)).toBeHidden();
+  await page.reload();
+  await expect(card(page, title)).toBeHidden();
+  await page.getByRole("region", { name: "demo" }).getByRole("button", { name: /^demo/ }).click();
+  await card(page, title).click(); // the reload closed the drawer
+
   await page.getByRole("button", { name: "Cancel run" }).click();
   await expect(card(page, title)).toContainText("Cancelled");
   await expect(page.getByRole("button", { name: "Approve and plan" })).toHaveCount(0);

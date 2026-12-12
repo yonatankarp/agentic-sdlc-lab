@@ -21,32 +21,58 @@ export const ago = (ts) => {
   return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
 };
 
+// Lanes you folded stay folded across reloads.
+const folded = new Set(JSON.parse(localStorage.getItem("folded-lanes") ?? "[]"));
+const fold = (repo) => {
+  folded.has(repo) ? folded.delete(repo) : folded.add(repo);
+  localStorage.setItem("folded-lanes", JSON.stringify([...folded]));
+  renderBoard();
+};
+
+function card(t) {
+  const c = el(
+    "div",
+    { className: `card${t.id === state.selectedId ? " selected" : ""}`, tabIndex: 0, role: "button" },
+    el("div", {}, pill(t)),
+    el("div", { className: "title" }, t.title),
+    el("div", { className: "meta" }, steps(t), ago(t.createdAt), el("span", { className: "cost" }, money(t.costUsd))),
+  );
+  c.onclick = () => select(t.id);
+  c.onkeydown = (e) => {
+    if (e.key === "Enter") select(t.id); // a block body: returning false would cancel every other key (Tab)
+  };
+  return c;
+}
+
+/** The status columns across, one swimlane per repo (like a Jira board's swimlanes by project). */
 export function renderBoard() {
   const board = $("board");
-  board.replaceChildren();
   const only = $("repo-filter").value; // "": every repo
   const sorted = [...state.tickets.values()].filter((t) => !only || t.repo === only).sort((a, b) => b.createdAt - a.createdAt);
-  for (const name of state.columns) {
-    const mine = sorted.filter((t) => status(t).column === name);
-    const col = el("section", { className: `column${name === "Needs you" ? " col-needs" : ""}`, ariaLabel: `${name}: ${mine.length}` },
-      el("h2", {}, name, el("span", { className: "count" }, mine.length || "")));
-    for (const t of mine) {
-      const card = el(
-        "div",
-        { className: `card${t.id === state.selectedId ? " selected" : ""}`, tabIndex: 0, role: "button" },
-        el("div", {}, pill(t)),
-        el("div", { className: "title" }, t.title),
-        el("div", { className: "meta" }, steps(t), `${repoName(t.repo)} · ${ago(t.createdAt)}`, el("span", { className: "cost" }, money(t.costUsd))),
-      );
-      card.onclick = () => select(t.id);
-      card.onkeydown = (e) => {
-        if (e.key === "Enter") select(t.id); // a block body: returning false would cancel every other key (Tab)
-      };
-      col.append(card);
+  const colClass = (name) => `col${name === "Needs you" ? " col-needs" : ""}`;
+  const count = (n) => el("span", { className: "count" }, n || "");
+  // The column titles once, at the top, with each column's total.
+  const head = el("div", { className: "lane-row board-head" },
+    ...state.columns.map((name) => el("h2", { className: colClass(name) }, name, count(sorted.filter((t) => status(t).column === name).length))));
+  const repos = [...new Set(sorted.map((t) => t.repo))].sort((a, b) => repoName(a).localeCompare(repoName(b)));
+  const lanes = repos.map((repo) => {
+    const mine = sorted.filter((t) => t.repo === repo);
+    const open = !folded.has(repo);
+    const waiting = mine.filter((t) => status(t).column === "Needs you").length;
+    const toggle = el("button", { className: "lane-toggle", type: "button", ariaExpanded: String(open), title: repo },
+      el("span", { className: "chevron", ariaHidden: "true" }, "▸"), repoName(repo), count(mine.length),
+      waiting ? el("span", { className: "lane-needs" }, `${waiting} need${waiting === 1 ? "s" : ""} you`) : "");
+    toggle.onclick = () => fold(repo);
+    const lane = el("section", { className: "lane", ariaLabel: repoName(repo) }, el("h3", {}, toggle));
+    if (open) {
+      lane.append(el("div", { className: "lane-row" }, ...state.columns.map((name) => {
+        const here = mine.filter((t) => status(t).column === name);
+        return el("div", { className: colClass(name), role: "group", ariaLabel: `${name}: ${here.length}` }, ...here.map(card));
+      })));
     }
-    if (!mine.length) col.append(el("div", { className: "empty" }, "Nothing here"));
-    board.append(col);
-  }
+    return lane;
+  });
+  board.replaceChildren(head, ...(lanes.length ? lanes : [el("div", { className: "empty" }, "No tickets yet. Start one with New ticket.")]));
 }
 
 export async function loadTickets() {

@@ -3,13 +3,12 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import { TIERS, EFFORTS, type Effort, type Tier } from "../src/core/models.ts";
 import { decide } from "../src/core/permissions.ts";
 import { createLab, type QueryFn } from "../src/core/runner.ts";
 import { openStore, type Ticket } from "../src/core/store.ts";
 import { createWorktree } from "../src/core/worktree.ts";
-import { toolchainDirs, type RunCheck } from "../src/features/checks/sandbox.ts";
+import { agentSandbox, type RunCheck } from "../src/features/checks/sandbox.ts";
 import { buildPrompt } from "../src/features/gates/prompts.ts";
 
 // Step 06b: an eval runs the lab's build on a small task, then a test the agent never saw decides if it worked.
@@ -60,15 +59,7 @@ export function parseChoice(text: string): { tier: Tier; effort: Effort } {
 export function evalQuery(query: QueryFn, env: NodeJS.ProcessEnv = process.env, home = os.homedir()): QueryFn {
   return ({ prompt, options }) => {
     const cwd = options.cwd!;
-    const sandbox: Options["sandbox"] = {
-      enabled: true,
-      failIfUnavailable: true, // no sandbox on this machine: the run fails instead of running commands unsandboxed
-      autoAllowBashIfSandboxed: true,
-      allowUnsandboxedCommands: false,
-      network: { strictAllowlist: true, allowedDomains: [] },
-      filesystem: { denyRead: [home], allowRead: [cwd, ...toolchainDirs(env, home)] },
-      credentials: { preset: "standard" },
-    };
+    const sandbox = agentSandbox({ cwd, allowedDomains: [], env, home, unsandboxed: false });
     return query({
       prompt,
       options: {

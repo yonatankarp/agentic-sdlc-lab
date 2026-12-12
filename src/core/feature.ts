@@ -1,4 +1,4 @@
-import type { PermissionResult, SdkPluginConfig, SDKMessage, SDKResultSuccess } from "@anthropic-ai/claude-agent-sdk";
+import type { Options, PermissionResult, SdkPluginConfig, SDKMessage, SDKResultSuccess } from "@anthropic-ai/claude-agent-sdk";
 import type { Route } from "./http.ts";
 import type { ModelSettings } from "./models.ts";
 import type { StatusInfo } from "./statuses.ts";
@@ -52,6 +52,8 @@ export interface SessionAdds {
   plugins?: SdkPluginConfig[];
   /** The skills the session may use, as `plugin:name`. Unlisted ones (the CLI's own) stay hidden. */
   skills?: string[];
+  /** The sandbox Bash runs in (the SDK's): commands it allows run without asking. The first feature's wins. */
+  sandbox?: Options["sandbox"];
   /** Tools added to the phase's own (Skill). */
   tools?: string[];
 }

@@ -8,20 +8,29 @@ header {
 header h1 { font-size: var(--text-lg); font-weight: 600; margin: 0; letter-spacing: -.01em; }
 header select { min-width: 180px; }
 
-/* Columns side by side; with the drawer open the board scrolls sideways instead of squeezing the cards. */
-#board {
-  flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(5, minmax(232px, 1fr)); gap: var(--space-4);
-  padding: var(--space-4) var(--space-5) var(--space-5); overflow-x: auto;
-}
-.column { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
-.column h2 {
-  display: flex; align-items: center; gap: var(--space-2); margin: 0 2px var(--space-3);
+/* Swimlanes: one per repo, the status columns across; the board scrolls (both ways), the column titles stay on top. */
+#board { flex: 1; min-height: 0; overflow: auto; padding: 0 var(--space-5) var(--space-5); }
+.lane-row { display: grid; grid-template-columns: repeat(5, minmax(232px, 1fr)); gap: var(--space-4); min-width: min-content; }
+.board-head { position: sticky; top: 0; z-index: 1; padding: var(--space-4) 0 var(--space-2); background: var(--bg); }
+.board-head h2 {
+  display: flex; align-items: center; gap: var(--space-2); margin: 0 2px;
   font-size: var(--text-sm); font-weight: 600; color: var(--label-2);
 }
-.column h2 .count { min-width: 20px; padding: 0 6px; border-radius: var(--r-pill); background: var(--fill); font-size: var(--text-xs); text-align: center; color: var(--label-2); }
-.column.col-needs h2 { color: var(--tone-attention); }
-.column.col-needs h2 .count:not(:empty) { background: var(--tone-attention); color: #fff; }
-.column .empty { padding: var(--space-4) 0; text-align: center; color: var(--label-2); font-size: var(--text-sm); border: 1px dashed var(--separator); border-radius: var(--r-md); }
+.count { min-width: 20px; padding: 0 6px; border-radius: var(--r-pill); background: var(--fill); font-size: var(--text-xs); text-align: center; color: var(--label-2); }
+.board-head h2.col-needs { color: var(--tone-attention); }
+.board-head h2.col-needs .count:not(:empty) { background: var(--tone-attention); color: #fff; }
+
+.lane { padding: var(--space-2) 0 var(--space-3); border-top: .5px solid var(--separator); }
+.lane h3 { margin: 0 0 var(--space-2); font-size: var(--text-md); }
+.lane-toggle {
+  display: inline-flex; align-items: center; gap: var(--space-2); padding: 4px 6px; margin-left: -6px;
+  border: 0; background: none; color: var(--label); font: inherit; font-weight: 600; cursor: pointer; border-radius: var(--r-md);
+}
+.lane-toggle:hover { background: var(--fill); }
+.lane-toggle .chevron { display: inline-block; color: var(--label-2); transition: transform .12s ease; }
+.lane-toggle[aria-expanded="true"] .chevron { transform: rotate(90deg); }
+.lane-needs { font-size: var(--text-xs); font-weight: 600; color: var(--tone-attention); }
+#board > .empty { padding: var(--space-5) 0; text-align: center; color: var(--label-2); font-size: var(--text-sm); }
 
 .card {
   display: flex; flex-direction: column; gap: 6px; margin-bottom: var(--space-2); padding: var(--space-3);

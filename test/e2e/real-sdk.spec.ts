@@ -8,7 +8,7 @@ import { expect, test } from "@playwright/test";
 // git, the push. The model is test/e2e/fake-model.ts. One ticket, from the dialog to an open pull request.
 const dir = path.join(os.tmpdir(), "agentic-sdlc-lab-e2e-real-sdk"); // playwright.config.ts
 
-test("a ticket runs on the real SDK: its Write edits the worktree, the sandboxed check passes, the branch is pushed", async ({ page }) => {
+test("a ticket runs on the real SDK: its sandboxed Bash runs unasked, its Write edits the worktree, the sandboxed check passes, the branch is pushed", async ({ page }) => {
   test.setTimeout(120_000); // the SDK's CLI starts once per run: spec, plan, build, review
   const title = `Fix add on the real SDK ${Math.random().toString(36).slice(2, 7)}`; // the board is shared across runs
   await page.goto(`/#token=${fs.readFileSync(path.join(dir, "token"), "utf8")}`);
@@ -32,4 +32,7 @@ test("a ticket runs on the real SDK: its Write edits the worktree, the sandboxed
   const branch = execFileSync("git", ["for-each-ref", "--sort=-committerdate", "--count=1", "--format=%(refname:short)", "refs/heads/agent/"], { cwd: path.join(dir, "github.git"), encoding: "utf8" }).trim();
   const pushed = execFileSync("git", ["show", `${branch}:math.js`], { cwd: path.join(dir, "github.git"), encoding: "utf8" });
   expect(pushed).toBe("export const add = (a, b) => a + b;\n"); // the SDK's Write tool, committed and pushed
+  // Its Bash ran in the sandbox without asking you: the file it wrote is pushed, and no request came up.
+  expect(execFileSync("git", ["show", `${branch}:ran.txt`], { cwd: path.join(dir, "github.git"), encoding: "utf8" })).toBe("sandboxed\n");
+  await expect(page.locator(".item.request")).toHaveCount(0);
 });
