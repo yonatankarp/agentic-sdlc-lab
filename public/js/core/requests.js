@@ -28,21 +28,38 @@ function renderRequest(it) {
     for (const q of questions) box.append(`${q.question}\n→ ${it.meta.answers?.[q.question] ?? "(no answer)"}\n`);
     return box;
   }
+  // One question at a time, as Claude's apps ask them: Next (or picking a single choice) moves on, the last one sends.
   box.classList.add("decision");
   const form = el("form");
-  questions.forEach((q, i) => {
-    const set = el("fieldset", {}, el("legend", {}, q.question, q.multiSelect ? el("span", { className: "muted" }, " (choose any)") : null));
+  const sets = questions.map((q, i) => {
+    const set = el("fieldset", { hidden: i > 0 },
+      el("legend", {}, questions.length > 1 ? el("span", { className: "muted" }, `${i + 1} of ${questions.length} · `) : null, q.question,
+        q.multiSelect ? el("span", { className: "muted" }, " (choose any)") : null));
     for (const o of q.options || []) {
-      set.append(el("label", { className: "opt" }, el("input", { type: q.multiSelect ? "checkbox" : "radio", name: `q${i}`, value: o.label }), ` ${o.label}`, o.description ? el("span", { className: "muted" }, ` — ${o.description}`) : null));
+      const input = el("input", { type: q.multiSelect ? "checkbox" : "radio", name: `q${i}`, value: o.label });
+      if (!q.multiSelect) input.onchange = () => i < questions.length - 1 && go(i + 1);
+      set.append(el("label", { className: "opt" }, input, ` ${o.label}`, o.description ? el("span", { className: "muted" }, ` — ${o.description}`) : null));
     }
     set.append(el("input", { name: `other${i}`, placeholder: "Other (overrides the choice)", ariaLabel: `Other answer for: ${q.question}` }));
-    form.append(set);
+    return set;
   });
+  let step = 0;
+  const back = el("button", { type: "button", hidden: true }, "Back");
+  const next = el("button", { className: "primary", type: "submit" }, questions.length > 1 ? "Next" : "Send answer");
   const decline = el("button", { type: "button" }, "Decline");
+  function go(i) {
+    step = i;
+    sets.forEach((set, j) => (set.hidden = j !== i));
+    back.hidden = i === 0;
+    next.textContent = i < questions.length - 1 ? "Next" : questions.length > 1 ? "Send answers" : "Send answer";
+    sets[i].querySelector("input")?.focus();
+  }
+  back.onclick = () => go(step - 1);
   decline.onclick = () => api("POST", `/api/requests/${it.id}`, { allow: false, message: "The user declined to answer." }).catch(report);
-  form.append(el("div", { className: "actions" }, el("button", { className: "primary", type: "submit" }, "Send answers"), decline));
+  form.append(...sets, el("div", { className: "actions" }, back, next, decline));
   form.onsubmit = (e) => {
     e.preventDefault();
+    if (step < questions.length - 1) return go(step + 1); // Next, or Enter in "Other"
     const answers = {};
     questions.forEach((q, i) => {
       const other = form.elements[`other${i}`].value.trim();

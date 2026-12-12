@@ -48,7 +48,7 @@ test("Blank, spec first: approve the spec and the plan, the ticket ends as an op
 
   // A follow-up resumes the session; its commits go to the same pull request.
   await page.getByLabel("Follow-up message").fill("[also] add sub() too.");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByLabel("Follow-up message").press("Enter"); // Enter sends
   await expect(page.locator("#items")).toContainText("Pushed the new commits to the pull request.", { timeout: 20_000 });
 });
 
@@ -76,7 +76,11 @@ test("the agent's requests: approve a command, answer a question, and the build 
 
   await expect(page.locator(".item.request.decision")).toContainText("touch built.txt");
   await page.getByRole("button", { name: "Approve", exact: true }).click();
+  // One question at a time: picking a single choice moves on to the next one.
+  await expect(page.getByText("1 of 2 ·")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "math.js" })).toBeHidden();
   await page.getByRole("radio", { name: "+" }).check();
+  await expect(page.getByText("2 of 2 ·")).toBeVisible();
   await page.getByRole("checkbox", { name: "math.js" }).check(); // multi-select: checkboxes, more than one
   await page.getByRole("checkbox", { name: "README.md" }).check();
   await page.getByRole("button", { name: "Send answers" }).click();
