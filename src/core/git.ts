@@ -1,4 +1,5 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import path from "node:path";
 
 // The server's own commits: hooks off (a worktree can set core.hooksPath to files the agent wrote, and
@@ -31,3 +32,17 @@ export function parseGitHub(input: string): { owner: string; name: string } | nu
   if (!m || m[2] === "." || m[2] === "..") return null;
   return { owner: m[1], name: m[2] };
 }
+
+/** owner/name when the repo's origin is on GitHub. The configured URL, not one rewritten by insteadOf. */
+export function githubOrigin(repo: string): { owner: string; name: string } | null {
+  try {
+    return parseGitHub(execFileSync("git", ["config", "--get", "remote.origin.url"], { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim());
+  } catch {
+    return null; // no origin
+  }
+}
+
+/** GitHub's CLI, with your gh login (ship opens PRs, issues reads them). Tests pass a fake. */
+export type Gh = (args: string[], cwd: string) => Promise<string>;
+const execFileAsync = promisify(execFile);
+export const gh: Gh = async (args, cwd) => (await execFileAsync("gh", args, { cwd, timeout: 2 * 60_000 })).stdout;

@@ -20,13 +20,14 @@ import { TEST_PATTERNS } from "./features/checks/tests.ts";
 import { debug } from "./features/debug/index.ts";
 import { context } from "./features/context/index.ts";
 import { gates } from "./features/gates/index.ts";
+import { issues } from "./features/issues/index.ts";
 import { review } from "./features/review/index.ts";
 import { shipping } from "./features/ship/index.ts";
-import { gh } from "./features/ship/ship.ts";
 import { tickets } from "./features/tickets/index.ts";
 import { repoPicker } from "./features/tickets/repo-routes.ts";
-import { baseRef, listRepos, repoRoots, type RepoSettings } from "./features/tickets/repos.ts";
+import { baseRef, listRepos, repoRoots, resolveRepo, type RepoSettings } from "./features/tickets/repos.ts";
 import { hasApiToken, isAllowedRequest, loadOrCreateTokenHash } from "./core/web/guard.ts";
+import { gh } from "./core/git.ts";
 import { assertGitRepo, baseCommit, reviewDiff } from "./core/worktree.ts";
 
 /** The composition root: settings from the environment, the parts wired together, the features' routes, listen. */
@@ -90,6 +91,8 @@ const lab = createLab({
     review({ maxRounds: Number(process.env.MAX_REVIEW_ROUNDS ?? 2), diff: changeOf }),
     artifacts(),
     shipping({ gh, diff: changeOf, pollMin: Number(process.env.PR_POLL_MIN ?? 3) }),
+    // Tickets from GitHub issues you pick; only for the repos the lab offers.
+    issues({ gh, allowed: (repo) => { try { return !!resolveRepo(repo, repos); } catch { return false; } } }),
     debug(),
   ],
 });

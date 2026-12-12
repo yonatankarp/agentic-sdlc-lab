@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { EventEmitter } from "node:events";
 import type { Options, PermissionResult, SDKMessage, SDKResultSuccess } from "@anthropic-ai/claude-agent-sdk";
-import type { Core, Feature, FeatureFactory, Hooks, Job, JobOptions, NewItem, PhaseDef, Run, StepContext } from "./feature.ts";
+import type { Core, Created, Feature, FeatureFactory, Hooks, Job, JobOptions, NewItem, PhaseDef, Run, StepContext } from "./feature.ts";
 import type { Route } from "./http.ts";
 import { type ModelChoice, modelSettings } from "./models.ts";
 import { decide, TOOLS } from "./permissions.ts";
@@ -329,7 +329,7 @@ export function createLab(deps: LabDeps) {
     addItem,
     view,
     begin,
-    created: (ticket: Ticket, ctx: { baseBranch: string | null }) => hook("created", ticket, ctx),
+    created: (ticket: Ticket, ctx: Created) => hook("created", ticket, ctx),
     routes: (): Route[] => features.flatMap((f) => f.routes ?? []),
     detail: (ticket: Ticket) => Object.assign({}, ...features.map((f) => f.detail?.(ticket) ?? {})),
     statuses,

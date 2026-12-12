@@ -1,0 +1,3 @@
+/* The issue picker in the new-ticket dialog, under the repo. */
+#issue-row[hidden] { display: none; }
+#issue-row select { width: 100%; }

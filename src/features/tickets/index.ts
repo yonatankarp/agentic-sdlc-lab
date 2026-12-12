@@ -63,7 +63,7 @@ export function tickets({ lab, repos, worktreeRoot }: TicketDeps): Routes {
           const first = lab.begin(draft, { prompt, body }); // a feature's first phase (the spec, the plan), or the build
           const ticket = { ...draft, phase: first.phase };
           store.createTicket(ticket);
-          lab.created(ticket, { baseBranch: branchOf(repo, base) });
+          lab.created(ticket, { baseBranch: branchOf(repo, base), body });
           lab.addItem(id, { kind: "user", text: prompt, meta: {} });
           lab.core.milestone(id, "ticket created");
           lab.enqueue(id, first.prompt);
