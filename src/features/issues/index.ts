@@ -4,6 +4,7 @@ import { HttpError, type Route } from "../../core/http.ts";
 import type { StatusInfo } from "../../core/statuses.ts";
 import type { Ticket } from "../../core/store.ts";
 import { formSections, getIssue, listIssues, renderIssue } from "./github.ts";
+import { prefillFrom, type PrefillForm } from "./prefill.ts";
 
 /** The step a status shows on the issue, as a label; null: none (merged, the issue is closed). */
 export function labelFor(status: string, info: StatusInfo | undefined, phase: string): string | null {
@@ -100,12 +101,14 @@ export const issues = ({ gh, allowed }: IssueSettings): FeatureFactory => (core)
         const repo = url.searchParams.get("repo") ?? "";
         const name = origin(repo);
         const issue = await getIssue(gh, name, Number(params[0]), repo);
-        // An issue filed through a form comes back as its sections, for the dialog to put into the matching form;
-        // then the comments go after the answers (appendix). Otherwise the whole issue is the request.
+        // An issue filed through a form comes back as the matching intent form's answers (the tickets feature's forms),
+        // with the comments after them (appendix). Otherwise the whole issue is the request, in Blank.
         const sections = formSections(issue.body);
+        const forms = sections ? core.feature<{ forms: (repo: string) => PrefillForm[] }>("tickets")?.forms(repo) ?? [] : [];
+        const prefill = prefillFrom(forms, sections);
         return {
-          number: issue.number, title: issue.title, url: issue.url,
-          request: renderIssue(name, issue), sections, appendix: sections && renderIssue(name, issue, { body: false }),
+          number: issue.number, title: issue.title, url: issue.url, request: renderIssue(name, issue),
+          ...(prefill && { prefill, appendix: renderIssue(name, issue, { body: false }) }),
         };
       },
     },

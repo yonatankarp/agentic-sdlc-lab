@@ -158,7 +158,13 @@ test("from an issue: the Bug form is filled, the issue hears about it and gets t
   await expect(dialog.getByRole("button", { name: "Bug" })).toHaveAttribute("aria-pressed", "true");
   await expect(dialog.getByLabel("What happens")).toHaveValue("add(2, 3) returns -1.");
   await expect(dialog.getByLabel("How often")).toHaveValue("Always");
-  await dialog.getByRole("button", { name: "Create ticket" }).click();
+  await expect(dialog.getByLabel("Error output")).toHaveValue("TypeError: add is broken");
+  await expect(dialog.getByLabel("Constraints")).toHaveValue("```\nKeep the signature.\n```");
+  const [req] = await Promise.all([
+    page.waitForRequest((r) => r.url().endsWith("/api/tickets") && r.method() === "POST"),
+    dialog.getByRole("button", { name: "Create ticket" }).click(),
+  ]);
+  expect(req.postDataJSON().answers.logs).toBe("TypeError: add is broken");
   await expect(dialog).toBeHidden();
 
   await expect(page.getByRole("link", { name: "octo/demo#5 ↗" })).toBeVisible();

@@ -98,6 +98,14 @@ test("answers become Markdown, one heading per answered field, the way GitHub wr
   assert.equal(renderAnswers(form, { where: "x", terms: ["I searched for duplicates"] }), "## Where\n\nx\n\n## Checks\n\n- [x] I searched for duplicates\n- [ ] I can help", "unanswered optional fields are left out");
 });
 
+test("renderAnswers: a fence typed into a render field stays, inside one outer block", () => {
+  const out = renderAnswers(form, { where: "x", logs: "```js\na()\n```", terms: ["I searched for duplicates"] });
+  assert.ok(out.includes("````\n```js\na()\n```\n````"));
+  const plain = renderAnswers(form, { where: "x", logs: "TypeError: x", terms: ["I searched for duplicates"] });
+  assert.ok(plain.includes("```\nTypeError: x\n```"));
+  assert.equal(plain.match(/^```$/gm)?.length, 2);
+});
+
 test("the server's check of the answers: what the browser would also stop, and what only a crafted request sends", () => {
   const ok = { where: "x", terms: ["I searched for duplicates"] };
   const bad = (answers: Record<string, unknown>, why: RegExp) => assert.throws(() => renderAnswers(form, answers), why);
