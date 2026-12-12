@@ -131,34 +131,25 @@ $("new").onsubmit = async (e) => {
   }
 };
 
-// A feature can fill the dialog (issues: an issue you picked) with a "prefill" event on the form. Sections, as
-// "### Label" parts of an issue filed through a GitHub issue form, go into the form whose fields have those labels;
-// anything else is free text in Blank.
+// A feature can fill the dialog (issues: an issue you picked) with a "prefill" event on the form: a form's id and its
+// answers by field id (the server matched them), or free text in Blank.
 $("new").addEventListener("prefill", ({ detail }) => {
   const f = $("new");
-  const key = (s) => s.trim().toLowerCase();
-  const fieldsOf = (form) => form.body.filter((x) => x.type !== "markdown");
-  const form = detail.sections?.length
-    ? forms.find((x) => detail.sections.every((s) => fieldsOf(x).some((y) => key(y.attributes.label) === key(s.label))))
-    : null;
+  const form = detail.form ? forms.find((x) => x.id === detail.form) : null;
   formId = form?.id ?? null;
   appendix = form ? detail.appendix ?? "" : "";
   renderPicker();
   renderFields();
   f.title.value = detail.title;
   if (!form) return void (f.prompt.value = detail.prompt);
-  for (const field of fieldsOf(form)) {
-    const value = detail.sections.find((s) => key(s.label) === key(field.attributes.label))?.text ?? "";
+  for (const field of form.body) {
+    if (field.type === "markdown") continue;
+    const value = detail.answers?.[field.id];
     const name = `f-${field.id}`;
     if (field.type === "checkboxes") {
-      const checked = new Set([...value.matchAll(/^- \[[xX]\] (.+)$/gm)].map((m) => m[1].trim()));
-      for (const box of f.querySelectorAll(`input[name="${name}"]`)) box.checked = checked.has(box.value);
+      for (const box of f.querySelectorAll(`input[name="${name}"]`)) box.checked = (value ?? []).includes(box.value);
     } else if (field.type === "dropdown") {
-      const picked = value.split(",").map((v) => v.trim());
-      for (const o of f.elements[name].options) o.selected = !!o.value && picked.includes(o.value);
-    } else {
-      // shortcut: a `render` field arrives fenced from GitHub and is fenced again by the server; strip it if that shows up
-      f.elements[name].value = value;
-    }
+      for (const o of f.elements[name].options) o.selected = !!o.value && (value ?? []).includes(o.value);
+    } else f.elements[name].value = value ?? "";
   }
 });

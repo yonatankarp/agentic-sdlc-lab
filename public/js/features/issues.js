@@ -35,8 +35,8 @@ pick.onchange = async () => {
   if (!pick.value) return;
   try {
     const issue = await api("GET", `/api/issues/${pick.value}?repo=${encodeURIComponent(f.repo.value)}`);
-    // Filed through an issue form: the matching intent form, filled in. Otherwise free text in Blank.
-    f.dispatchEvent(new CustomEvent("prefill", { detail: { title: issue.title, prompt: issue.request, sections: issue.sections, appendix: issue.appendix } }));
+    // Filed through an issue form: the server's match, filled in. Otherwise free text in Blank.
+    f.dispatchEvent(new CustomEvent("prefill", { detail: { title: issue.title, prompt: issue.request, form: issue.prefill?.form, answers: issue.prefill?.answers, appendix: issue.appendix } }));
   } catch (err) {
     pick.value = "";
     report(err);

@@ -60,7 +60,7 @@ const query: QueryFn = ({ prompt, options }) => (async function* () {
 
 const ISSUE = {
   number: 5, title: "Fix: add() subtracts", url: "https://github.com/octo/demo/issues/5", author: { login: "ana" }, labels: [],
-  body: "### What happens\n\nadd(2, 3) returns -1.\n\n### What should happen\n\nadd(2, 3) returns 5.\n\n### Steps to reproduce\n\n_No response_\n\n### How often\n\nAlways",
+  body: "### What happens\n\nadd(2, 3) returns -1.\n\n### What should happen\n\nadd(2, 3) returns 5.\n\n### Steps to reproduce\n\n_No response_\n\n### How often\n\nAlways\n\n### Error output\n\n```text\nTypeError: add is broken\n```\n\n### Constraints\n\n```\nKeep the signature.\n```",
   comments: [{ author: { login: "octo" }, authorAssociation: "OWNER", body: "Keep the signature." }],
 };
 

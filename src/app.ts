@@ -22,6 +22,7 @@ import { gates } from "./features/gates/index.ts";
 import { issues } from "./features/issues/index.ts";
 import { review } from "./features/review/index.ts";
 import { shipping } from "./features/ship/index.ts";
+import { ticketForms } from "./features/tickets/feature.ts";
 import { tickets } from "./features/tickets/index.ts";
 import { repoPicker } from "./features/tickets/repo-routes.ts";
 import { baseRef, listRepos, repoRoots, resolveRepo, type RepoSettings } from "./features/tickets/repos.ts";
@@ -102,6 +103,8 @@ export async function startServer({ env, query, gh, runCheck }: AppDeps) {
       review({ maxRounds: Number(env.MAX_REVIEW_ROUNDS ?? 2), diff: changeOf }),
       artifacts(),
       shipping({ gh, diff: changeOf, pollMin: Number(env.PR_POLL_MIN ?? 3) }),
+      // The intent forms, for other features (issues fills one in from an issue form).
+      ticketForms(repos),
       // Tickets from GitHub issues you pick; only for the repos the lab offers.
       issues({ gh, allowed: (repo) => { try { return !!resolveRepo(repo, repos); } catch { return false; } } }),
       debug(),
